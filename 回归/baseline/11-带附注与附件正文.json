@@ -1,0 +1,714 @@
+{
+ "meta": {
+  "built_at": "2026-12-15 18:26:35",
+  "engine": "gw_engine",
+  "sample": "11-带附注与附件正文.docx",
+  "produced_by": {
+   "version": "gw_engine",
+   "date": "2026-12-15",
+   "rule_hash": "6e4a44e72635",
+   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+  }
+ },
+ "doc": {
+  "file": "11-带附注与附件正文.docx",
+  "pages": [
+   {
+    "w_cm": 20.998,
+    "h_cm": 29.697,
+    "orient": null,
+    "margin_cm": {
+     "top": 3.7,
+     "bottom": 3.499,
+     "left": 2.799,
+     "right": 2.6,
+     "header": 1.499,
+     "footer": 2.499
+    },
+    "grid": {
+     "type": "lines",
+     "linePitch": "580",
+     "charSpace": null
+    }
+   }
+  ],
+  "even_odd": true,
+  "default_font_xml": {
+   "ea": null,
+   "ascii": "仿宋",
+   "sz": 12.0
+  },
+  "paras": [
+   {
+    "i": 0,
+    "text": "关于印发《公文格式自查工作方案》的通知",
+    "len": 19,
+    "sha": "aa3604f61035",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "580",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 1,
+    "text": "各处室、各所属单位：",
+    "len": 10,
+    "sha": "983e61111499",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 2,
+    "text": "为落实公文格式标准化要求，现将《公文格式自查工作方案》印发给你们，请认真执行。",
+    "len": 39,
+    "sha": "d43acf98eba7",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 3,
+    "text": "一、自查重点",
+    "len": 6,
+    "sha": "3f845ae3c1c1",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 4,
+    "text": "版头、主体、版记三段要素是否齐全，字体字号是否统一。",
+    "len": 26,
+    "sha": "6744b2597f14",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 5,
+    "text": "二、报送要求",
+    "len": 6,
+    "sha": "fb6a07b76e56",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 6,
+    "text": "请于12月25日前报送自查台账。",
+    "len": 16,
+    "sha": "5bfcf3560683",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 7,
+    "text": "附件：公文格式自查工作方案",
+    "len": 13,
+    "sha": "cedd23267dcb",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "640",
+     "leftChars": "200",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 8,
+    "text": "XX集团有限公司办公室",
+    "len": 11,
+    "sha": "5ac875877ac8",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "640",
+     "rightChars": "200"
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 9,
+    "text": "2026年12月14日",
+    "len": 11,
+    "sha": "6036c7ca12b6",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 10,
+    "text": "（此件公开发布）",
+    "len": 8,
+    "sha": "bb2522d40199",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "640",
+     "leftChars": "200",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 11,
+    "text": "附件",
+    "len": 2,
+    "sha": "99f6fe6c41ad",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 12,
+    "text": "公文格式自查工作方案",
+    "len": 10,
+    "sha": "24762252e927",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 13,
+    "text": "一、工作目标",
+    "len": 6,
+    "sha": "2f9cec06741e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 14,
+    "text": "用一个月时间完成全系统公文格式自查，问题整改率不低于 95%。",
+    "len": 31,
+    "sha": "b9f35fc2bd2a",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 15,
+    "text": "二、组织分工",
+    "len": 6,
+    "sha": "8f9f83186d7c",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 16,
+    "text": "由办公室牵头，各处室指定一名联络员。",
+    "len": 18,
+    "sha": "0e3e33523cd8",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   }
+  ],
+  "tables": [],
+  "footer": [
+   {
+    "file": "word/footer1.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "right"
+    ]
+   },
+   {
+    "file": "word/footer2.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "left"
+    ]
+   }
+  ],
+  "counts": {
+   "paras": 17,
+   "tables": 0,
+   "pages": 1
+  }
+ }
+}

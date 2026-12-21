@@ -1,0 +1,207 @@
+{
+ "版本": 3,
+ "说明": "15 个法定文种的要素序列（引擎与校验器共用）",
+ "文种": {
+  "决议": {
+   "name": "决议",
+   "tail": [
+    "决议"
+   ],
+   "seq": [
+    "title",
+    "passed",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "决定": {
+   "name": "决定",
+   "tail": [
+    "决定"
+   ],
+   "seq": [
+    "title",
+    "body",
+    "sign",
+    "date"
+   ],
+   "opt": [
+    "zhusong",
+    "passed"
+   ]
+  },
+  "命令": {
+   "name": "命令（令）",
+   "tail": [
+    "命令",
+    "令"
+   ],
+   "seq": [
+    "title",
+    "body",
+    "sign",
+    "date"
+   ],
+   "no_zhu": true
+  },
+  "公报": {
+   "name": "公报",
+   "tail": [
+    "公报"
+   ],
+   "seq": [
+    "title",
+    "body"
+   ],
+   "no_zhu": true,
+   "no_wenhao": true
+  },
+  "公告": {
+   "name": "公告",
+   "tail": [
+    "公告"
+   ],
+   "seq": [
+    "title",
+    "body",
+    "sign",
+    "date"
+   ],
+   "no_zhu": true
+  },
+  "通告": {
+   "name": "通告",
+   "tail": [
+    "通告"
+   ],
+   "seq": [
+    "title",
+    "body",
+    "sign",
+    "date"
+   ],
+   "no_zhu": true
+  },
+  "意见": {
+   "name": "意见",
+   "tail": [
+    "意见"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "通知": {
+   "name": "通知",
+   "tail": [
+    "通知"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "通报": {
+   "name": "通报",
+   "tail": [
+    "通报"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "报告": {
+   "name": "报告",
+   "tail": [
+    "报告"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "请示": {
+   "name": "请示",
+   "tail": [
+    "请示"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ],
+   "one_zhu": true
+  },
+  "批复": {
+   "name": "批复",
+   "tail": [
+    "批复"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ],
+   "one_zhu": true
+  },
+  "议案": {
+   "name": "议案",
+   "tail": [
+    "议案"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ]
+  },
+  "函": {
+   "name": "函",
+   "tail": [
+    "函"
+   ],
+   "seq": [
+    "title",
+    "zhusong",
+    "body",
+    "sign",
+    "date"
+   ],
+   "one_zhu": true
+  },
+  "纪要": {
+   "name": "纪要",
+   "tail": [
+    "纪要"
+   ],
+   "seq": [
+    "title",
+    "body",
+    "roster"
+   ],
+   "no_zhu": true,
+   "no_wenhao": true
+  }
+ }
+}

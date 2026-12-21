@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.log
+data/
+build/
+dist/
+更新发布/release/
+更新发布/keys/

@@ -1,0 +1,8 @@
+# 文稿台 运行依赖（源码运行 / 打包共用）
+# 说明：均需装在 GUI 版 Python 3.12 上（打包用 py312 -m PyInstaller）。
+python-docx>=1.1
+reportlab>=4.0
+Pillow>=10.0
+pywin32>=306            # Word/WPS COM：转 PDF、预览、PDF 导出、量页
+pypdfium2>=4.30          # 预览内核：把 PDF 渲成位图。漏装 → 第三步报「预览组件缺失」
+pyinstaller>=6.0         # 仅打包时需要

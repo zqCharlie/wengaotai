@@ -1,0 +1,34 @@
+{
+  "_说明": "公文标准字体的下载来源。程序按数组顺序逐个试，第一个成功的就用；某个镜像失效时把它的 url 换掉即可，不用改代码。",
+  "_注意": "这些字体（方正小标宋、仿宋_GB2312、楷体_GB2312）的版权属于各自厂商，仅在已获授权的场景下安装使用；清单里的地址是公开镜像，不保证长期有效，也不代表授权。",
+  "_校验": "下载后会核对文件头与字体家族名（name 表），家族名与 family 不符的一律不装。",
+  "字体": [
+    {
+      "family": "仿宋_GB2312",
+      "file": "仿宋_GB2312.ttf",
+      "用途": "公文正文",
+      "sources": [
+        {"name": "jsDelivr", "url": "https://cdn.jsdelivr.net/gh/z-jack/MacFonts@master/Fonts/MacFSGB2312.ttf"},
+        {"name": "GitHub 直连", "url": "https://raw.githubusercontent.com/z-jack/MacFonts/master/Fonts/MacFSGB2312.ttf"}
+      ]
+    },
+    {
+      "family": "楷体_GB2312",
+      "file": "楷体_GB2312.ttf",
+      "用途": "二级标题、签发人",
+      "sources": [
+        {"name": "jsDelivr", "url": "https://cdn.jsdelivr.net/gh/z-jack/MacFonts@master/Fonts/MacKTGB2312.ttf"},
+        {"name": "GitHub 直连", "url": "https://raw.githubusercontent.com/z-jack/MacFonts/master/Fonts/MacKTGB2312.ttf"}
+      ]
+    },
+    {
+      "family": "方正小标宋简体",
+      "file": "方正小标宋简体.ttf",
+      "用途": "标题、发文机关标志",
+      "sources": [
+        {"name": "jsDelivr", "url": "https://cdn.jsdelivr.net/gh/z-jack/MacFonts@master/Fonts/MacFZXBSJT.ttf"},
+        {"name": "GitHub 直连", "url": "https://raw.githubusercontent.com/z-jack/MacFonts/master/Fonts/MacFZXBSJT.ttf"}
+      ]
+    }
+  ]
+}

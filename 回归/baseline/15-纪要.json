@@ -1,0 +1,638 @@
+{
+ "meta": {
+  "built_at": "2026-12-15 18:26:36",
+  "engine": "gw_engine",
+  "sample": "15-纪要.docx",
+  "produced_by": {
+   "version": "gw_engine",
+   "date": "2026-12-15",
+   "rule_hash": "6e4a44e72635",
+   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+  }
+ },
+ "doc": {
+  "file": "15-纪要.docx",
+  "pages": [
+   {
+    "w_cm": 20.998,
+    "h_cm": 29.697,
+    "orient": null,
+    "margin_cm": {
+     "top": 3.7,
+     "bottom": 3.499,
+     "left": 2.799,
+     "right": 2.6,
+     "header": 1.499,
+     "footer": 2.499
+    },
+    "grid": {
+     "type": "lines",
+     "linePitch": "580",
+     "charSpace": null
+    }
+   }
+  ],
+  "even_odd": true,
+  "default_font_xml": {
+   "ea": null,
+   "ascii": "仿宋",
+   "sz": 12.0
+  },
+  "paras": [
+   {
+    "i": 0,
+    "text": "××市统计工作会议纪要",
+    "len": 11,
+    "sha": "8a380422cbac",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "580",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 1,
+    "text": "2026年12月12日下午，市统计局召开统计工作会议，研究部署年报工作。现将会议",
+    "len": 49,
+    "sha": "db684c8405c1",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 2,
+    "text": "一、关于年报时间安排",
+    "len": 10,
+    "sha": "e5052865821e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 3,
+    "text": "各专业年报于2027年1月10日前完成初审，1月20日前完成汇总上报。",
+    "len": 35,
+    "sha": "023621cfb303",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 4,
+    "text": "二、关于数据质量",
+    "len": 8,
+    "sha": "94e6d1a5dcd2",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 5,
+    "text": "（一）落实审核责任",
+    "len": 9,
+    "sha": "a2d0a0024d20",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "楷体_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 6,
+    "text": "各专业负责人对本专业数据质量负总责，实行「谁审核、谁签字、谁负责」。",
+    "len": 34,
+    "sha": "d392ac9ef4b7",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 7,
+    "text": "（二）加强比对核验",
+    "len": 9,
+    "sha": "dc78869613ae",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "楷体_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 8,
+    "text": "与税务、市场监管部门数据逐季比对，差异超过5%的须书面说明。",
+    "len": 30,
+    "sha": "e4e2e2e64b9a",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 9,
+    "text": "三、关于人员保障",
+    "len": 8,
+    "sha": "47c902d6bb6e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 10,
+    "text": "年报期间各专业原则上不安排外出，确有需要的报分管领导审批。",
+    "len": 29,
+    "sha": "e85275c3397f",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 11,
+    "text": "出席：李××、张××、王××、陈××",
+    "len": 18,
+    "sha": "033df0aad53b",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 12,
+    "text": "请假：赵××（出差）",
+    "len": 10,
+    "sha": "943cecb6a7fa",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 13,
+    "text": "列席：周××、吴××",
+    "len": 10,
+    "sha": "e8b1dc2c56a6",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 14,
+    "text": "分送：局领导，各处室，各区统计局。",
+    "len": 17,
+    "sha": "ec92ac518200",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   }
+  ],
+  "tables": [],
+  "footer": [
+   {
+    "file": "word/footer1.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "right"
+    ]
+   },
+   {
+    "file": "word/footer2.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "left"
+    ]
+   }
+  ],
+  "counts": {
+   "paras": 15,
+   "tables": 0,
+   "pages": 1
+  }
+ }
+}

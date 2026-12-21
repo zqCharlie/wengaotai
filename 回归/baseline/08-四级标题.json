@@ -1,0 +1,828 @@
+{
+ "meta": {
+  "built_at": "2026-12-15 18:26:35",
+  "engine": "gw_engine",
+  "sample": "08-四级标题.docx",
+  "produced_by": {
+   "version": "gw_engine",
+   "date": "2026-12-15",
+   "rule_hash": "6e4a44e72635",
+   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+  }
+ },
+ "doc": {
+  "file": "08-四级标题.docx",
+  "pages": [
+   {
+    "w_cm": 20.998,
+    "h_cm": 29.697,
+    "orient": null,
+    "margin_cm": {
+     "top": 3.7,
+     "bottom": 3.499,
+     "left": 2.799,
+     "right": 2.6,
+     "header": 1.499,
+     "footer": 2.499
+    },
+    "grid": {
+     "type": "lines",
+     "linePitch": "580",
+     "charSpace": null
+    }
+   }
+  ],
+  "even_odd": true,
+  "default_font_xml": {
+   "ea": null,
+   "ascii": "仿宋",
+   "sz": 12.0
+  },
+  "paras": [
+   {
+    "i": 0,
+    "text": "关于加强内部管理的实施意见",
+    "len": 13,
+    "sha": "99d7409e1546",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "580",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 1,
+    "text": "各部门：",
+    "len": 4,
+    "sha": "c4557d9a1e5e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 2,
+    "text": "一、总体要求",
+    "len": 6,
+    "sha": "75d6d7f0065a",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 3,
+    "text": "坚持问题导向，健全制度体系。",
+    "len": 14,
+    "sha": "40dcc073af11",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 4,
+    "text": "（一）明确责任",
+    "len": 7,
+    "sha": "6e7c2e420cfa",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "楷体_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 5,
+    "text": "主要负责人为第一责任人。",
+    "len": 12,
+    "sha": "d3781bc53b84",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 6,
+    "text": "1.建立台账",
+    "len": 6,
+    "sha": "1fcf71c7bd7b",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": true,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 7,
+    "text": "对现有制度逐项登记。",
+    "len": 10,
+    "sha": "39e86611c109",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 8,
+    "text": "（1）登记内容",
+    "len": 7,
+    "sha": "2632aec83490",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 9,
+    "text": "包括制度名称、发布文号、执行时间。",
+    "len": 17,
+    "sha": "d19369f430cb",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 10,
+    "text": "（2）登记时限",
+    "len": 7,
+    "sha": "53bb672c13fc",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 11,
+    "text": "本月底前完成。",
+    "len": 7,
+    "sha": "722714e60c96",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 12,
+    "text": "2.开展评估",
+    "len": 6,
+    "sha": "81d7f1454e84",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": true,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 13,
+    "text": "每年至少评估一次。",
+    "len": 9,
+    "sha": "f941401b8a47",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 14,
+    "text": "（二）强化督导",
+    "len": 7,
+    "sha": "273b9863bd37",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "楷体_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 15,
+    "text": "纳入年度考核。",
+    "len": 7,
+    "sha": "c1b6cfa83f57",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 16,
+    "text": "二、保障措施",
+    "len": 6,
+    "sha": "cade0076007e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 17,
+    "text": "加强培训与经费保障。",
+    "len": 10,
+    "sha": "3a77f3773638",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 18,
+    "text": "XX市财政局",
+    "len": 6,
+    "sha": "d77f277b48a5",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "2080",
+     "rightChars": "650"
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 19,
+    "text": "2026年12月14日",
+    "len": 11,
+    "sha": "6036c7ca12b6",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "1280",
+     "rightChars": "400"
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   }
+  ],
+  "tables": [],
+  "footer": [
+   {
+    "file": "word/footer1.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "right"
+    ]
+   },
+   {
+    "file": "word/footer2.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "left"
+    ]
+   }
+  ],
+  "counts": {
+   "paras": 20,
+   "tables": 0,
+   "pages": 1
+  }
+ }
+}

@@ -1,0 +1,798 @@
+{
+ "meta": {
+  "built_at": "2026-12-15 18:26:35",
+  "engine": "gw_engine",
+  "sample": "03-格式混乱.docx",
+  "produced_by": {
+   "version": "gw_engine",
+   "date": "2026-12-15",
+   "rule_hash": "6e4a44e72635",
+   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+  }
+ },
+ "doc": {
+  "file": "03-格式混乱.docx",
+  "pages": [
+   {
+    "w_cm": 20.998,
+    "h_cm": 29.697,
+    "orient": null,
+    "margin_cm": {
+     "top": 3.7,
+     "bottom": 3.499,
+     "left": 2.799,
+     "right": 2.6,
+     "header": 1.499,
+     "footer": 2.499
+    },
+    "grid": {
+     "type": "lines",
+     "linePitch": "580",
+     "charSpace": null
+    }
+   }
+  ],
+  "even_odd": true,
+  "default_font_xml": {
+   "ea": null,
+   "ascii": null,
+   "sz": null
+  },
+  "paras": [
+   {
+    "i": 0,
+    "text": "关于进一步加强公文格式规范管理工作的通知",
+    "len": 20,
+    "sha": "b3742fd835ea",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "580",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 1,
+    "text": "各部门、各所属单位：",
+    "len": 10,
+    "sha": "c910e754189b",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 2,
+    "text": "为进一步规范公文处理工作，提升机关运行效率，根据上级有关要求，结合我单位实际，现",
+    "len": 50,
+    "sha": "1e1b823cc68d",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 3,
+    "text": "一、总体要求",
+    "len": 6,
+    "sha": "75d6d7f0065a",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 4,
+    "text": "坚持实事求是、准确规范、精简高效、安全保密的原则，严格执行《党政机关公文格式》国",
+    "len": 63,
+    "sha": "703cf4a4895b",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 5,
+    "text": "（一）提高思想认识",
+    "len": 9,
+    "sha": "8c97dd628fa6",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "楷体_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 6,
+    "text": "各单位要充分认识公文格式规范化的重要意义，把格式规范作为公文质量的基础环节，纳入",
+    "len": 47,
+    "sha": "5b12bcc08b82",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 7,
+    "text": "1.明确责任分工",
+    "len": 8,
+    "sha": "a02d0125c684",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": true,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 8,
+    "text": "办公室负责统筹协调，各部门指定专人负责本单位公文格式审核，做到层层把关。",
+    "len": 36,
+    "sha": "cd4b452dfc3d",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 9,
+    "text": "（1）建立台账",
+    "len": 7,
+    "sha": "b1aaa90763ba",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 10,
+    "text": "对今年以来印发的公文逐一登记，形成自查台账，逐项核对格式要素是否齐全。",
+    "len": 35,
+    "sha": "b38ef9007d06",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 11,
+    "text": "二、主要任务",
+    "len": 6,
+    "sha": "e850f5192886",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 12,
+    "text": "围绕格式要素、版式规范、行文规则三个方面开展全面自查，重点解决字体字号不统一、行",
+    "len": 55,
+    "sha": "03e01cd54d5c",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 13,
+    "text": "三、工作要求",
+    "len": 6,
+    "sha": "66340d76fdb4",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 14,
+    "text": "各部门请于12月20日前完成自查并报送情况，逾期未报的予以通报。",
+    "len": 32,
+    "sha": "72aeaf8dec8e",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 15,
+    "text": "附件：1.公文格式自查表",
+    "len": 12,
+    "sha": "fe0560047fd5",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "0",
+     "firstChars": "0",
+     "left": "640",
+     "leftChars": "200",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 16,
+    "text": "2.整改落实情况表",
+    "len": 9,
+    "sha": "2712c490954e",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "1280",
+     "leftChars": "400",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 17,
+    "text": "XX集团有限公司办公室",
+    "len": 11,
+    "sha": "5ac875877ac8",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "1280",
+     "rightChars": "400"
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 18,
+    "text": "2026年12月14日",
+    "len": 11,
+    "sha": "6036c7ca12b6",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "1280",
+     "rightChars": "400"
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   }
+  ],
+  "tables": [
+   {
+    "rows": 3,
+    "cols": 3,
+    "sizes": [
+     12.0
+    ]
+   }
+  ],
+  "footer": [
+   {
+    "file": "word/footer1.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "right"
+    ]
+   },
+   {
+    "file": "word/footer2.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "left"
+    ]
+   }
+  ],
+  "counts": {
+   "paras": 19,
+   "tables": 1,
+   "pages": 1
+  }
+ }
+}

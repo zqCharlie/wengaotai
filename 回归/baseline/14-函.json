@@ -1,0 +1,448 @@
+{
+ "meta": {
+  "built_at": "2026-12-15 18:26:35",
+  "engine": "gw_engine",
+  "sample": "14-函.docx",
+  "produced_by": {
+   "version": "gw_engine",
+   "date": "2026-12-15",
+   "rule_hash": "6e4a44e72635",
+   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+  }
+ },
+ "doc": {
+  "file": "14-函.docx",
+  "pages": [
+   {
+    "w_cm": 20.998,
+    "h_cm": 29.697,
+    "orient": null,
+    "margin_cm": {
+     "top": 3.7,
+     "bottom": 3.499,
+     "left": 2.799,
+     "right": 2.6,
+     "header": 1.499,
+     "footer": 2.499
+    },
+    "grid": {
+     "type": "lines",
+     "linePitch": "580",
+     "charSpace": null
+    }
+   }
+  ],
+  "even_odd": true,
+  "default_font_xml": {
+   "ea": null,
+   "ascii": "仿宋",
+   "sz": 12.0
+  },
+  "paras": [
+   {
+    "i": 0,
+    "text": "关于商请提供2026年度就业统计基础数据的函",
+    "len": 22,
+    "sha": "22d5eaac8ac6",
+    "style": null,
+    "jc": "center",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "580",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 4,
+    "runfmt": [
+     {
+      "ea": "方正小标宋简体",
+      "ascii": "Times New Roman",
+      "sz": 22.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 1,
+    "text": "市人力资源和社会保障局：",
+    "len": 12,
+    "sha": "96d017ca47b5",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 2,
+    "text": "为编制2027年度统计年鉴，我局需使用2026年度就业统计基础数据，现商请贵局协",
+    "len": 44,
+    "sha": "daed400e5ae8",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 3,
+    "text": "一、数据范围",
+    "len": 6,
+    "sha": "8f05048ffd93",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 4,
+    "text": "城镇新增就业人数、城镇登记失业率、分行业从业人员数，按月汇总。",
+    "len": 31,
+    "sha": "1f24d4ec6f86",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 5,
+    "text": "二、报送方式",
+    "len": 6,
+    "sha": "d3d35203488c",
+    "style": null,
+    "jc": "left",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "黑体",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 6,
+    "text": "请于2026年12月31日前通过市政务数据共享平台推送，格式为Excel。",
+    "len": 37,
+    "sha": "68510b5d96b2",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 7,
+    "text": "请予支持为盼。",
+    "len": 7,
+    "sha": "5677331b9fe4",
+    "style": null,
+    "jc": "both",
+    "ind": {
+     "first": "640",
+     "firstChars": "200",
+     "left": null,
+     "leftChars": null,
+     "right": null,
+     "rightChars": null
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 8,
+    "text": "××市统计局办公室",
+    "len": 9,
+    "sha": "d2fcf8b23e36",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "1600",
+     "rightChars": "500"
+    },
+    "spacing": {
+     "before": "580",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   },
+   {
+    "i": 9,
+    "text": "2026年12月14日",
+    "len": 11,
+    "sha": "6036c7ca12b6",
+    "style": null,
+    "jc": "right",
+    "ind": {
+     "first": null,
+     "firstChars": null,
+     "left": "0",
+     "leftChars": "0",
+     "right": "1280",
+     "rightChars": "400"
+    },
+    "spacing": {
+     "before": "0",
+     "after": "0",
+     "line": "580",
+     "rule": "exact"
+    },
+    "runs": 1,
+    "runfmt": [
+     {
+      "ea": "仿宋_GB2312",
+      "ascii": "Times New Roman",
+      "sz": 16.0,
+      "b": false,
+      "i": false,
+      "u": "none",
+      "color": "000000"
+     }
+    ],
+    "has_sect": false,
+    "border": null,
+    "has_graphic": false,
+    "has_pagefield": false
+   }
+  ],
+  "tables": [],
+  "footer": [
+   {
+    "file": "word/footer1.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "right"
+    ]
+   },
+   {
+    "file": "word/footer2.xml",
+    "text": "— 1 —",
+    "has_PAGE": true,
+    "jc": [
+     "left"
+    ]
+   }
+  ],
+  "counts": {
+   "paras": 10,
+   "tables": 0,
+   "pages": 1
+  }
+ }
+}

@@ -1,0 +1,125 @@
+# 文稿台（WengaoTai）v4.1.3
+
+Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
+
+- Gitee（主仓库 / 更新源）：<https://gitee.com/zqcharlie9/wengaotai>
+- GitHub（源码与更新源镜像，独立仓库，不再使用旧项目 `win-auto-update`）：<https://github.com/zqCharlie/wengaotai>
+
+## 下载与安装
+
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.3>（下载 `WengaoTai-4.1.3-win64.zip`），解压后运行 `文稿台.exe`。
+- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，支持目录跳转、滚动同步与连续滚动阅读；头部「在线阅读」可打开项目地址）。
+- 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
+
+## 自动更新
+
+客户端内置两个更新源（只读配置 `src/gw_update_config.py`，**客户端设置里不提供更新设置**）：
+
+1. Gitee（主源，优先）  
+   `https://gitee.com/zqcharlie9/wengaotai/raw/master/update/latest.json`
+2. GitHub（镜像源，回退）  
+   `https://raw.githubusercontent.com/zqCharlie/wengaotai/master/update/latest.json`
+
+更新机制：
+
+- 启动约 3 秒后自动检查一次（24 小时内不重复请求；检查失败会退避），也随时可从菜单 **帮助 → 检查更新** 手动检查。
+- 清单 `latest.json` 使用 Ed25519 签名（`key_id = d45138d83305519a`，公钥硬编码在客户端 `src/gw_update_config.py` 的 `TRUSTED_KEYS` 中），客户端先验签再下载；下载后再校验 SHA-256 与大小。
+- 安装包先解压到暂存目录，确认 `文稿台.exe` 存在后由批处理脚本在程序退出后替换并重启；替换前自动备份，失败会回滚并写入 `update_result.txt`。
+- 替换脚本以**隐藏方式**启动：仅使用 `CREATE_NO_WINDOW` + `STARTUPINFO(SW_HIDE)`，且不把 `DETACHED_PROCESS` 混用（两者同用会让 `robocopy` / `ping` 弹出命令行窗口）；同时剥离 PyInstaller 注入的 `_PYI_*` / `PYINSTALLER_*` 变量，避免新版 EXE 复用旧临时解包目录而弹出 `Error`。
+- 两个源按顺序回退：Gitee 不可用或清单无效时自动尝试 GitHub。
+- 审计/排障可用环境变量临时覆盖（普通用户无需关心）：`GONGWEN_UPDATE_URLS`、`GONGWEN_UPDATE_AUTO=0`、`GONGWEN_UPDATE_ALLOW_LOCAL=1`。
+- 发布私钥 **不在本仓库中**，请自行妥善保管；仓库只包含验签用的公钥。
+
+## 直接从源码运行
+
+需要 Python 3.12（Windows，Tk 8.6）：
+
+```powershell
+python -m pip install -r requirements.txt
+python src\main.py                     # 图形界面
+python src\main.py --cli 输入.docx      # 命令行排版
+python src\main.py --ui-geometry       # 界面几何自检
+```
+
+主要依赖：`python-docx`、`reportlab`、`Pillow`、`pypdfium2`、`pywin32`、`tkinterdnd2`。
+
+## 构建安装包
+
+```powershell
+python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.3 --workpath ..\build_v4.1.3 文稿台.spec
+```
+
+产物：`dist_v4.1.3/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+
+## 发布新版本
+
+发布工具在 `更新发布/tools/`：
+
+```powershell
+# 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
+python 更新发布\tools\bump_version.py 4.1.4
+
+# 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 更新发布/release/github 与 release/gitee）
+python 更新发布\tools\publish_release.py --version 4.1.4 --source gitee --offline-check
+#    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
+
+# 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
+```
+
+说明：
+
+- `latest.json` 由发布工具生成并签名；Gitee 源（`gitee-release`）会把 zip 作为 Release 附件上传，清单中的 `url` 是 Release 附件绝对地址，manifest 提交到 `master:update/latest.json`；GitHub 镜像同理使用独立仓库 `zqCharlie/wengaotai` 的 Release 与 `master:update/latest.json`。
+- Gitee raw 对较大二进制需要登录，因此 zip 不放在仓库 `update/`，而是放 Releases 附件；`update/` 只保留 `latest.json`。
+- Gitee 同版本重发时若旧 Release 已存在，请先删除旧 Release 再发布，避免出现同名重复附件。
+- 签名私钥通过 `更新发布/keys/update_private.key` 或 `--sign-key` / 环境变量 `AUTOUPDATE_SIGN_KEY` 提供，切勿提交。
+
+## 目录结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/` | 应用源码（`main.py` 入口，`gw_update.py` / `app_updater.py` 自动更新，`gw_manual.py` 内置手册阅读器，`gw_update_config.py` 只读更新配置） |
+| `update/` | 更新源清单 `latest.json`（最新版本的签名清单） |
+| `手册/` | 离线用户手册（`index.html`） |
+| `规则/` | 排版判据与 GB/T 9704-2012 参数 |
+| `示例/` | 可复现示例稿件 |
+| `回归/` | 排版与界面回归脚本及几何基线 |
+| `工具/`、`打包/` | 自检脚本、PyInstaller 配置（`version_info.txt`、manifest） |
+| `更新发布/` | 版本号升级、打包签名与发布工具（`autoupdate.json`） |
+| `使用说明.md`、`CHANGELOG.md` | 使用说明与版本记录 |
+| `第三方许可/` | 第三方组件授权说明 |
+
+## 版本说明
+
+### v4.1.3
+
+- 帮助菜单：**帮助 → 检查更新**（去掉菜单名末尾省略号）。
+- 更新源改为 **Gitee 主源优先、GitHub 独立镜像仓库回退**，不再引用旧项目 `win-auto-update`。
+- 修复自动更新 / 重启时弹出命令行、批处理窗口的问题：替换脚本隐藏启动，且不与 `DETACHED_PROCESS` 混用。
+- 用户手册：
+  - 去掉底部「关闭」按钮（窗口右上角 X / Esc 关闭）与「内置阅读 · 离线可用 · 覆盖全部功能」副标签；
+  - 头部新增「在线阅读 ↗」入口，打开项目地址；
+  - 修复左侧目录点击后正文与滚动条不同步（修正锚点偏移，按标题精确滚动）；
+  - 支持鼠标停在正文、截图、表格或目录上连续滚动，目录高亮随滚动章节同步。
+
+### v4.1.2
+
+- 过渡验证版本（用于验证 v4.1.2 → v4.1.3 真实自动更新的基线）。
+
+### v4.1.1
+
+- 修复自动更新替换完成后新版本启动失败的问题：替换脚本传递给新版本的进程环境剥离 PyInstaller 内部变量（`_PYI_APPLICATION_HOME_DIR` 等），避免新版本复用旧临时解包目录而报 `Error`。
+- 补全真实网络端到端更新链路（v4.1.0 → v4.1.1）并发布签名更新包。
+
+### v4.1.0
+
+- 设置窗重整为 **主题 / 导出 / 诊断 / 关于** 四页：
+  - “启动时显示用户手册”移到 **主题** 页顶部，点一下即保存；
+  - “导出诊断包”从“关于”页单列为 **诊断** 页；
+  - 客户端不再提供更新设置，更新源、检查间隔与是否自动检查只由打包配置决定。
+- 帮助菜单中 **检查更新** 紧随 **用户手册** 下方。
+- 默认接入 GitHub + Gitee 双更新源，新增签名清单发布与端到端自动更新验证。
+
+## 说明
+
+- 本软件只在本机处理稿件，不上传、不外发；联网仅用于检查更新、安装字体（以及可选下载字体）。
+- 公文标准字体（方正小标宋、仿宋_GB2312、楷体_GB2312 等）为商业字库，不随包分发，请自行取得授权；未安装时程序会提示并使用近似字体。

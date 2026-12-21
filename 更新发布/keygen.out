@@ -1,0 +1,7 @@
+[ok] 私钥已写入: keys\update_private.key（权限仅本人可读写；请妥善保管，不要提交到仓库）
+key_id: d45138d83305519a
+public_key: 0c52724851050cf0e5859227bfd56bab362b693c45a5de7821731503af1cdde2
+客户端配置：
+    trusted_keys = {"d45138d83305519a": "0c52724851050cf0e5859227bfd56bab362b693c45a5de7821731503af1cdde2"}
+发布命令：
+    python tools/make_release.py ... --sign-key keys\update_private.key
