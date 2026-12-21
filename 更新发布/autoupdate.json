@@ -4,18 +4,18 @@
   "app": {
     "name": "WengaoTai",
     "exe": "文稿台.exe",
-    "version": "4.1.3",
+    "version": "4.1.5",
     "platform": "win64"
   },
   "paths": {
-    "dist": "../../dist_v4.1.3/文稿台.exe",
+    "dist": "../../dist_v4.1.5/文稿台.exe",
     "out": "release",
     "sign_key": "keys/update_private.key",
     "manifest_name": "latest.json",
     "client_config": "../src/gw_update_config.py"
   },
   "release": {
-    "notes": "文稿台 v4.1.3：更新源改为 Gitee 优先并同步 GitHub 镜像仓库；自动更新/重启不再弹出命令行窗口；用户手册去掉关闭按钮与副标题、支持在线阅读，修复目录跳转与滚动条不同步并支持连续滚动阅读；帮助菜单「检查更新」去掉省略号。"
+    "notes": "用户手册页脚「启动时显示用户手册」默认不勾选\n设置-主题页去掉多余说明文字与「打开用户手册」按钮\n修复主按钮禁用时悬停移开仍残留红底、文字看不清"
   },
   "sources": [
     {

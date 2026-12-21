@@ -1,12 +1,12 @@
 {
-  "version": "4.1.4",
-  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.4/WengaoTai-4.1.4-win64.zip",
-  "sha256": "31480fa77793c9b3a68caaa861c3613b95348bc2416900ce23323e4c9c8242b9",
-  "size": 32212338,
+  "version": "4.1.5",
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.5/WengaoTai-4.1.5-win64.zip",
+  "sha256": "b6a82c366f8d9deb7e9256ad6a880d6af7770a1bf889a471bb9e77263e7245a8",
+  "size": 32212407,
   "exe": "文稿台.exe",
-  "notes": "用户手册去掉「在线阅读」入口\n设置-主题-「启动时显示用户手册」移到页末\n检查更新弹窗精简信息，更新日志按条换行展示\n修复启动时未自动检查更新的问题",
+  "notes": "用户手册页脚「启动时显示用户手册」默认不勾选\n设置-主题页去掉多余说明文字与「打开用户手册」按钮\n修复主按钮禁用时悬停移开仍残留红底、文字看不清",
   "mandatory": false,
-  "published_at": "2026-12-21T06:21:14Z",
-  "signature": "7b22c3266f62064e698253262afd7a4db35a4f322e0ccda63e6b475774c9a93aabc5f4a53ba4e333d5182f5ffdbb300ad34f421d0f28dd4d18adc6259f59e801",
+  "published_at": "2026-12-21T06:59:02Z",
+  "signature": "f01da750ee34d51b3f9c1006143eb2d35225849cddf1186e1cad009e54bace36ca457f444e45695365378d4687774699b2793c6514fa105ff62d3b4a4fc2a60c",
   "key_id": "d45138d83305519a"
 }

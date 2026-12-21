@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.4"
+VERSION = "4.1.5"
 
 import gw_tokens as T
 
@@ -1486,7 +1486,7 @@ class App:
         except Exception:
             pass
 
-        self.manual_show = tk.BooleanVar(value=True)   # 启动时显示用户手册（默认开）
+        self.manual_show = tk.BooleanVar(value=False)  # 启动时显示用户手册（默认不勾选）
         self.manual_win = None
         # 迭代11：更新源 / 间隔 / 是否自动检查全部由 gw_update_config.py 与管理员
         # 环境变量决定，客户端不提供更新设置项（设置窗不再有「更新」页）。
@@ -2180,9 +2180,9 @@ class App:
     def _maybe_show_manual(self):
         """启动时按偏好自动弹用户手册：
 
-        「设置 → 主题」和手册页脚共用同一个「启动时显示用户手册」开关，默认开着，
-        所以新装第一次启动会看到手册，之后只要还勾着，每次启动也会自动打开；
-        取消勾选就写进配置、以后不再自动弹，仍可按 F1 或从帮助菜单随时打开。
+        「设置 → 主题」和手册页脚共用同一个「启动时显示用户手册」开关，默认不勾选，
+        新装第一次启动不自动弹手册；勾选后每次启动才自动打开。随时可按 F1
+        或从帮助菜单打开。
         """
         if globals().get("DISABLE_MANUAL_AUTO"):
             return
@@ -3865,8 +3865,6 @@ class App:
         holder.pack(side="left")
         self.log_chk = holder
         self.log_chk_var = self.log_var
-        tk.Label(row, text="排版过程与报错都会写在这里", font=self.f_ui_xs,
-                 fg=FAINT, bg=PANEL).pack(side="left", padx=(p(12), 0))
         try:
             self.log_var.trace_add("write", lambda *a: self._log_from_var())
         except Exception:
@@ -3875,7 +3873,7 @@ class App:
         # 迭代13：「启动时显示用户手册」挪到主题页最后面（与手册页脚共用 manual_show）。
         self._section(parent, "用户手册")
         mrow = tk.Frame(parent, bg=PANEL)
-        mrow.pack(fill="x", padx=p(18), pady=(0, p(4)))
+        mrow.pack(fill="x", padx=p(18), pady=(0, p(16)))
         self.manual_chk = self._check(mrow, "启动时显示用户手册", self.manual_show)
         self.manual_chk.pack(side="left")
 
@@ -3887,12 +3885,6 @@ class App:
                 pass
         for _w in (self.manual_chk,) + tuple(self.manual_chk.winfo_children()):
             _w.bind("<ButtonRelease-1>", _save_manual, add="+")
-        self._button(mrow, "打开用户手册", self.open_manual,
-                     level="text", size="s").pack(side="left", padx=(p(10), 0))
-        tk.Label(parent, text="关掉后不再自动弹出；随时可按 F1 或从帮助菜单打开。",
-                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w",
-                 justify="left", wraplength=p(360)).pack(
-            fill="x", padx=p(18), pady=(0, p(8)))
 
         # （迭代6）存储区已搬到「导出」页：数据目录、输出目录、导出选项
         # 都是"东西往哪放"，放一页说得清；主题页只管外观与手册开关。
@@ -5404,15 +5396,9 @@ class App:
         # 想看的人看得到，不想看的人不被一行提示挡着。
         self.cta_tip = Tooltip(cta, "", self)
 
-        def cta_bg(color):
-            try:
-                cta.configure(bg=color)
-            except Exception:
-                pass
-
         cta.bind("<Button-1>", lambda e: self._cta_fire())
-        cta.bind("<Enter>", lambda e: cta_bg(INK if self.running else SEAL_HOVER))
-        cta.bind("<Leave>", lambda e: cta_bg(INK if self.running else SEAL))
+        cta.bind("<Enter>", lambda e: self._cta_hover(True))
+        cta.bind("<Leave>", lambda e: self._cta_hover(False))
         self.log_btn.bind("<Button-1>", lambda e: self._toggle_log())
         self.log_btn.bind("<Enter>", lambda e: self.log_btn.configure(fg=INK))
         self.log_btn.bind("<Leave>", lambda e: self.log_btn.configure(fg=MUTED))
@@ -5435,8 +5421,23 @@ class App:
 
     def _cta_state(self, text, color):
         """主按钮的文字与底色（单控件，文字与底一起改，不会漏一层）"""
+        self._cta_base = color
         try:
             self.cta.configure(text=text, bg=color, fg=ON_ACCENT)
+        except Exception:
+            pass
+
+    def _cta_hover(self, on):
+        """主按钮悬停：禁用时保持原底色，避免「鼠标移开后残留红底」看不清灰字。"""
+        try:
+            base = getattr(self, "_cta_base", SEAL)
+            if not getattr(self, "_cta_ok", True):
+                self.cta.configure(bg=base)
+                return
+            if getattr(self, "running", False):
+                self.cta.configure(bg=INK if on else base)
+            else:
+                self.cta.configure(bg=(SEAL_HOVER if on else base))
         except Exception:
             pass
 

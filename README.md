@@ -1,4 +1,4 @@
-# 文稿台（WengaoTai）v4.1.4
+# 文稿台（WengaoTai）v4.1.5
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
@@ -7,8 +7,8 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.4>（下载 `WengaoTai-4.1.4-win64.zip`），解压后运行 `文稿台.exe`。
-- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.5>（下载 `WengaoTai-4.1.5-win64.zip`），解压后运行 `文稿台.exe`。
+- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
 
 ## 自动更新
@@ -47,10 +47,10 @@ python src\main.py --ui-geometry       # 界面几何自检
 ## 构建安装包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.4 --workpath ..\build_v4.1.4 文稿台.spec
+python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.5 --workpath ..\build_v4.1.5 文稿台.spec
 ```
 
-产物：`dist_v4.1.4/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+产物：`dist_v4.1.5/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
 
 ## 发布新版本
 
@@ -90,6 +90,12 @@ python 更新发布\tools\publish_release.py --version 4.1.5 --source gitee --of
 | `第三方许可/` | 第三方组件授权说明 |
 
 ## 版本说明
+
+### v4.1.5
+
+- 用户手册页脚「启动时显示用户手册」默认不勾选（新装不再自动弹出）；勾选后可自动打开，开关与设置页共用。
+- 设置 → 主题页精简：去掉「排版过程与报错都会写在这里」「打开用户手册」按钮与「关掉后不再自动弹出…」说明，只保留开关。
+- 修复主按钮禁用时悬停后移开仍残留红底、灰字看不清的问题（悬停/移开按可用态恢复底色）。
 
 ### v4.1.4
 
