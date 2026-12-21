@@ -16,7 +16,6 @@ import shutil
 import sys
 import threading
 import time
-import urllib.parse
 
 import tkinter as tk
 
@@ -37,21 +36,32 @@ def _fmt_bytes(n):
     return "%d B" % n
 
 
-def _short_source(src):
-    """来源缩写：https 源只留「主机/owner/repo」，避免长路径把弹窗底部信息行挤折行。"""
-    src = str(src or "")
-    try:
-        u = urllib.parse.urlsplit(src)
-        if u.scheme in ("http", "https"):
-            parts = [x for x in u.path.split("/") if x]
-            if len(parts) >= 2:
-                return u.netloc + "/" + parts[0] + "/" + parts[1]
-            return u.netloc
-        if u.scheme == "file":
-            return os.path.basename(u.path) or src
-    except Exception:
-        pass
-    return os.path.basename(src.rstrip("\\/")) or src
+_NOTE_VERSION_RE = re.compile(
+    r"^\s*文稿台\s*v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.\-]+)?\s*[：:]\s*")
+
+
+def _format_notes(notes):
+    """把更新说明排成「一条一行」的项目符号列表（迭代13）。
+
+    - 清单里写成多行的 notes：一行一条，直接成条；
+    - 旧版单段长说明：去掉「文稿台 vX：」前缀后按句号/分号拆条，避免糊成一坨；
+    - 每条去掉句尾标点、前缀统一为「· 」，返回值用换行连接供 Label 逐行显示。
+    """
+    raw = str(notes or "").strip()
+    if not raw:
+        return ""
+    raw = _NOTE_VERSION_RE.sub("", raw, count=1)
+    items = []
+    for line in re.split(r"[\r\n]+", raw):
+        line = line.strip()
+        if not line:
+            continue
+        line = re.sub(r"^[·•*\-]\s*", "", line).strip()
+        for part in re.split(r"[；;。]+", line):
+            part = part.strip().rstrip("；;。，, ")
+            if part:
+                items.append(part)
+    return "\n".join("· " + x for x in items)
 
 
 def _is_frozen():
@@ -278,18 +288,15 @@ class UpdateDialog:
     def show_available(self, manifest):
         cur = CFG.APP_VERSION
         new = manifest.get("version", "")
-        notes = (manifest.get("notes") or "").strip()
-        # 固定 700×460 弹窗最多稳放 4 行说明；再长截断，避免把来源/版本行挤到按钮后面
-        if len(notes) > 240:
-            notes = notes[:237] + "…"
+        notes = _format_notes(manifest.get("notes"))
+        # 固定 700×460 弹窗：说明最多展示 6 条，再多截断，避免把底部按钮顶掉
+        lines = notes.splitlines()
+        if len(lines) > 6:
+            notes = "\n".join(lines[:6]) + "\n…"
         size = manifest.get("size")
-        src = _short_source(manifest.get("source") or self.mgr.current_source_hint())
         meta_bits = []
         if size:
             meta_bits.append("更新包 %s" % _fmt_bytes(size))
-        if src:
-            meta_bits.append("来源 %s" % src)
-        meta_bits.append("当前版本 v%s" % cur)
         mandatory = bool(manifest.get("mandatory"))
         btns = [("立即更新", self.mgr.install, "primary")]
         if not mandatory:
@@ -300,7 +307,9 @@ class UpdateDialog:
             desc += "\n这是一个必须安装的更新，更新完成后程序会自动重启。"
         elif not _is_frozen():
             desc += "\n（当前以源码方式运行：可检查与下载，自动替换请在打包后的 EXE 中执行）"
-        self._build("发现新版本", "发现新版本 v%s" % new, desc=desc, notes=notes,
+        # 迭代13：去掉顶部「发现新版本」小标签、底部「来源 / 当前版本」信息行，
+        # 更新日志按条换行展示（标题与版本对比已说明来源为更新源，不再重复）。
+        self._build("", "发现新版本 v%s" % new, desc=desc, notes=notes,
                     meta="  ·  ".join(meta_bits), buttons=btns, mandatory=mandatory)
 
     def show_blocked(self, reason):
@@ -401,6 +410,7 @@ class UpdateManager:
         self._q = queue.Queue()
         self._polling = False
         self._auto_job = None
+        self._startup_check_pending = False
         self._last_action = "check"
         self._last_progress_at = 0.0
         self._shutting = False
@@ -509,9 +519,13 @@ class UpdateManager:
                         "恢复后重启程序即可继续使用。" % res.get("backup", "（见日志）"),
                         retry=False)
                 return
-        # 开机自动检查：稍后一次，不阻塞启动
+        # 开机自动检查：稍后一次，不阻塞启动。
+        # 迭代13：每次都强制联网核对一次（不受上次检查 24h 节流影响）——
+        # 更新刚完成时状态文件里的 last_check 是刚才那次检查，旧版本重启后被节流，
+        # 表现为「启动时没有自动检查更新」。
         try:
             if self.auto_enabled() and self.sources():
+                self._startup_check_pending = True
                 self._auto_job = self.root.after(1600, self._auto_tick)
         except Exception:
             pass
@@ -524,7 +538,9 @@ class UpdateManager:
             return
         if not self.sources():
             return
-        self.check(manual=False)
+        force = self._startup_check_pending
+        self._startup_check_pending = False
+        self.check(manual=False, force=force)
 
     def _schedule_auto_next(self):
         try:
@@ -593,10 +609,15 @@ class UpdateManager:
                 pass
         return self.dialog
 
-    def check(self, manual=False):
-        """检查更新。manual=True 一定弹窗；自动检查仅在有新版时弹窗。"""
+    def check(self, manual=False, force=None):
+        """检查更新。manual=True 一定弹窗；自动检查仅在有新版时弹窗。
+
+        force=True 跳过 check_interval 节流（启动后的首次自动检查用，迭代13）。
+        """
         if self._shutting:
             return
+        if force is None:
+            force = bool(manual)
         if self.busy:
             if manual:
                 self._ensure_dialog()
@@ -635,7 +656,7 @@ class UpdateManager:
 
         def work():
             try:
-                manifest = upd.check(force=manual)
+                manifest = upd.check(force=force)
                 status = upd.get_last_check_status()
                 self._q.put(("checked", {"manifest": manifest, "status": status,
                                          "manual": manual}))

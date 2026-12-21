@@ -31,9 +31,6 @@ SEAL_SOFT = "#fbf1f1"
 PAPER = "#ffffff"
 SIDE = "#f6f7f9"
 
-# 手册「在线阅读」打开的项目地址（与 Gitee 主仓库一致；迭代12）
-ONLINE_URL = "https://gitee.com/zqcharlie9/wengaotai"
-
 
 class _ManualParser(HTMLParser):
     """把单文件手册读成 [(kind, value)]；kind 决定 Text 里的段落样式。"""
@@ -248,20 +245,7 @@ def build(app, win, html_path, show_var=None):
     tk.Label(head, text="文稿台 · 用户手册", font=(fam, 15, "bold"),
              fg="#ffffff", bg=SEAL).pack(side="left", padx=(p(18), p(4)), pady=p(4))
 
-    # 头部右侧「在线阅读」：打开项目地址（迭代12 去掉「内置阅读 · 离线可用 · 覆盖全部功能」副标签）
-    def open_online(_e=None):
-        try:
-            import webbrowser
-            webbrowser.open(ONLINE_URL)
-        except Exception:
-            pass
-        return "break"
-
-    online_lbl = tk.Label(head, text="在线阅读 ↗", font=app.f_ui_xs, fg="#f4d9d9",
-                          bg=SEAL, cursor="hand2", padx=p(10), pady=p(4))
-    online_lbl.pack(side="right", padx=(0, p(6)))
-    online_lbl.bind("<Button-1>", open_online)
-
+    # 迭代13：去掉头部「在线阅读」入口（手册只做软件内阅读，不引导外部打开）
     def toggle_max(_e=None):
         try:
             if win.state() == "zoomed":

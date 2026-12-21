@@ -1,4 +1,4 @@
-# 文稿台（WengaoTai）v4.1.3
+# 文稿台（WengaoTai）v4.1.4
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
@@ -7,8 +7,8 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.3>（下载 `WengaoTai-4.1.3-win64.zip`），解压后运行 `文稿台.exe`。
-- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，支持目录跳转、滚动同步与连续滚动阅读；头部「在线阅读」可打开项目地址）。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.4>（下载 `WengaoTai-4.1.4-win64.zip`），解压后运行 `文稿台.exe`。
+- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
 
 ## 自动更新
@@ -22,7 +22,8 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 更新机制：
 
-- 启动约 3 秒后自动检查一次（24 小时内不重复请求；检查失败会退避），也随时可从菜单 **帮助 → 检查更新** 手动检查。
+- 启动约 3 秒后自动检查一次（**每次启动都强制联网核对一次**，不受上次检查 24 小时节流影响；此后自动检查按 24 小时间隔），也随时可从菜单 **帮助 → 检查更新** 手动检查。
+- 检查更新弹窗只展示版本对比、按条换行的更新日志与更新包大小，不展示来源地址与顶部小标签。
 - 清单 `latest.json` 使用 Ed25519 签名（`key_id = d45138d83305519a`，公钥硬编码在客户端 `src/gw_update_config.py` 的 `TRUSTED_KEYS` 中），客户端先验签再下载；下载后再校验 SHA-256 与大小。
 - 安装包先解压到暂存目录，确认 `文稿台.exe` 存在后由批处理脚本在程序退出后替换并重启；替换前自动备份，失败会回滚并写入 `update_result.txt`。
 - 替换脚本以**隐藏方式**启动：仅使用 `CREATE_NO_WINDOW` + `STARTUPINFO(SW_HIDE)`，且不把 `DETACHED_PROCESS` 混用（两者同用会让 `robocopy` / `ping` 弹出命令行窗口）；同时剥离 PyInstaller 注入的 `_PYI_*` / `PYINSTALLER_*` 变量，避免新版 EXE 复用旧临时解包目录而弹出 `Error`。
@@ -46,10 +47,10 @@ python src\main.py --ui-geometry       # 界面几何自检
 ## 构建安装包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.3 --workpath ..\build_v4.1.3 文稿台.spec
+python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.4 --workpath ..\build_v4.1.4 文稿台.spec
 ```
 
-产物：`dist_v4.1.3/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+产物：`dist_v4.1.4/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
 
 ## 发布新版本
 
@@ -57,10 +58,10 @@ python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.3 --workpath ..\build_
 
 ```powershell
 # 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
-python 更新发布\tools\bump_version.py 4.1.4
+python 更新发布\tools\bump_version.py 4.1.5
 
 # 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 更新发布/release/github 与 release/gitee）
-python 更新发布\tools\publish_release.py --version 4.1.4 --source gitee --offline-check
+python 更新发布\tools\publish_release.py --version 4.1.5 --source gitee --offline-check
 #    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
 
 # 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
@@ -90,16 +91,19 @@ python 更新发布\tools\publish_release.py --version 4.1.4 --source gitee --of
 
 ## 版本说明
 
+### v4.1.4
+
+- 用户手册去掉头部「在线阅读」入口（手册只做软件内阅读）。
+- 设置 → 主题：「启动时显示用户手册」开关移到主题页最后面（日志之后）。
+- 检查更新弹窗精简：去掉顶部「发现新版本」小标签、说明中的「文稿台 vX：」前缀与底部「来源 / 当前版本」信息行；更新日志改为一条一行展示。
+- 修复启动时未自动检查更新的问题：启动后的首次自动检查强制联网核对，不再被上一次检查的 24 小时节流挡住。
+
 ### v4.1.3
 
 - 帮助菜单：**帮助 → 检查更新**（去掉菜单名末尾省略号）。
 - 更新源改为 **Gitee 主源优先、GitHub 独立镜像仓库回退**，不再引用旧项目 `win-auto-update`。
 - 修复自动更新 / 重启时弹出命令行、批处理窗口的问题：替换脚本隐藏启动，且不与 `DETACHED_PROCESS` 混用。
-- 用户手册：
-  - 去掉底部「关闭」按钮（窗口右上角 X / Esc 关闭）与「内置阅读 · 离线可用 · 覆盖全部功能」副标签；
-  - 头部新增「在线阅读 ↗」入口，打开项目地址；
-  - 修复左侧目录点击后正文与滚动条不同步（修正锚点偏移，按标题精确滚动）；
-  - 支持鼠标停在正文、截图、表格或目录上连续滚动，目录高亮随滚动章节同步。
+- 用户手册：去掉底部「关闭」按钮与副标签、新增「在线阅读」入口（v4.1.4 已去掉）、修复目录跳转偏移与滚动同步，支持连续滚动阅读。
 
 ### v4.1.2
 
@@ -113,13 +117,8 @@ python 更新发布\tools\publish_release.py --version 4.1.4 --source gitee --of
 ### v4.1.0
 
 - 设置窗重整为 **主题 / 导出 / 诊断 / 关于** 四页：
-  - “启动时显示用户手册”移到 **主题** 页顶部，点一下即保存；
+  - “启动时显示用户手册”从“关于”页移到 **主题** 页，点一下即保存；
   - “导出诊断包”从“关于”页单列为 **诊断** 页；
   - 客户端不再提供更新设置，更新源、检查间隔与是否自动检查只由打包配置决定。
 - 帮助菜单中 **检查更新** 紧随 **用户手册** 下方。
 - 默认接入 GitHub + Gitee 双更新源，新增签名清单发布与端到端自动更新验证。
-
-## 说明
-
-- 本软件只在本机处理稿件，不上传、不外发；联网仅用于检查更新、安装字体（以及可选下载字体）。
-- 公文标准字体（方正小标宋、仿宋_GB2312、楷体_GB2312 等）为商业字库，不随包分发，请自行取得授权；未安装时程序会提示并使用近似字体。

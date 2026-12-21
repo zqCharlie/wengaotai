@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.3"
+VERSION = "4.1.4"
 
 import gw_tokens as T
 
@@ -3789,29 +3789,6 @@ class App:
         p = self.px
         pad = {"padx": p(18)}
 
-        # 迭代11：「启动时显示用户手册」原来在「关于」页，挪到「主题」页最上面，
-        # 打开设置第一眼就能看到（与手册页脚共用同一个 manual_show 变量）。
-        self._section(parent, "用户手册")
-        mrow = tk.Frame(parent, bg=PANEL)
-        mrow.pack(fill="x", padx=p(18), pady=(0, p(4)))
-        self.manual_chk = self._check(mrow, "启动时显示用户手册", self.manual_show)
-        self.manual_chk.pack(side="left")
-
-        def _save_manual(_e=None):
-            # 点一下即落盘：只改变量不保存的话，关掉设置窗但没退出程序时就丢了
-            try:
-                self.save_settings()
-            except Exception:
-                pass
-        for _w in (self.manual_chk,) + tuple(self.manual_chk.winfo_children()):
-            _w.bind("<ButtonRelease-1>", _save_manual, add="+")
-        self._button(mrow, "打开用户手册", self.open_manual,
-                     level="text", size="s").pack(side="left", padx=(p(10), 0))
-        tk.Label(parent, text="关掉后不再自动弹出；随时可按 F1 或从帮助菜单打开。",
-                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w",
-                 justify="left", wraplength=p(360)).pack(
-            fill="x", padx=p(18), pady=(0, p(8)))
-
         grid = tk.Frame(parent, bg=PANEL)
         grid.pack(fill="x", pady=(p(8), 0), **pad)
         dark = system_prefers_dark()
@@ -3894,6 +3871,28 @@ class App:
             self.log_var.trace_add("write", lambda *a: self._log_from_var())
         except Exception:
             pass
+
+        # 迭代13：「启动时显示用户手册」挪到主题页最后面（与手册页脚共用 manual_show）。
+        self._section(parent, "用户手册")
+        mrow = tk.Frame(parent, bg=PANEL)
+        mrow.pack(fill="x", padx=p(18), pady=(0, p(4)))
+        self.manual_chk = self._check(mrow, "启动时显示用户手册", self.manual_show)
+        self.manual_chk.pack(side="left")
+
+        def _save_manual(_e=None):
+            # 点一下即落盘：只改变量不保存的话，关掉设置窗但没退出程序时就丢了
+            try:
+                self.save_settings()
+            except Exception:
+                pass
+        for _w in (self.manual_chk,) + tuple(self.manual_chk.winfo_children()):
+            _w.bind("<ButtonRelease-1>", _save_manual, add="+")
+        self._button(mrow, "打开用户手册", self.open_manual,
+                     level="text", size="s").pack(side="left", padx=(p(10), 0))
+        tk.Label(parent, text="关掉后不再自动弹出；随时可按 F1 或从帮助菜单打开。",
+                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w",
+                 justify="left", wraplength=p(360)).pack(
+            fill="x", padx=p(18), pady=(0, p(8)))
 
         # （迭代6）存储区已搬到「导出」页：数据目录、输出目录、导出选项
         # 都是"东西往哪放"，放一页说得清；主题页只管外观与手册开关。
