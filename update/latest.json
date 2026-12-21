@@ -1,12 +1,12 @@
 {
-  "version": "4.1.6",
-  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.6/WengaoTai-4.1.6-win64.zip",
-  "sha256": "77e64a629fd750b1c98435d67e70d683f746f21beda4eeb47f751cd32e4adae0",
-  "size": 32213840,
+  "version": "4.1.7",
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.7/WengaoTai-4.1.7-win64.zip",
+  "sha256": "1617ddfc377fe4d1e563673e10d4ec649ef2a5d151830868312f34aaf67f3a97",
+  "size": 32214002,
   "exe": "文稿台.exe",
-  "notes": "首次打开（之前没用过）自动展示一次用户手册\n「启动时显示用户手册」保持不勾选，之后不自动弹\n首次展示后立即保存设置，勾选后才每次自动打开",
+  "notes": "修复「字体样式」选仿宋_GB2312、实际生成却是仿宋的问题\n正文与四级标题共用字体项，改任一处同步生效\n旧设置升级后自动沿用已选字体，无需重新选择",
   "mandatory": false,
-  "published_at": "2026-12-21T07:51:58Z",
-  "signature": "3ef5122bc6eba2e9a3c576273a6d6c1648b6ca9c2ef94bf20f3e0e2129289b0dd8a42fe76ec5b9d6914bf86bb3ef9917741ab64b7b45a0889b41ac87a25e9801",
+  "published_at": "2026-12-21T08:39:38Z",
+  "signature": "58ed7e9391f74251f67c96b2cc01ad72c59e9697eb273b7c29abf945d9a0cd8ddbabb336a443c3356efe42ff38dacbaf27859482282b18c9041124c95b9b760b",
   "key_id": "d45138d83305519a"
 }

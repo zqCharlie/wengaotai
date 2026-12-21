@@ -4,18 +4,18 @@
   "app": {
     "name": "WengaoTai",
     "exe": "文稿台.exe",
-    "version": "4.1.6",
+    "version": "4.1.7",
     "platform": "win64"
   },
   "paths": {
-    "dist": "../../dist_v4.1.6/文稿台.exe",
+    "dist": "../../dist_v4.1.7/文稿台.exe",
     "out": "release",
     "sign_key": "keys/update_private.key",
     "manifest_name": "latest.json",
     "client_config": "../src/gw_update_config.py"
   },
   "release": {
-    "notes": "首次打开（之前没用过）自动展示一次用户手册\n「启动时显示用户手册」保持不勾选，之后不自动弹\n首次展示后立即保存设置，勾选后才每次自动打开"
+    "notes": "修复「字体样式」选仿宋_GB2312、实际生成却是仿宋的问题\n正文与四级标题共用字体项，改任一处同步生效\n旧设置升级后自动沿用已选字体，无需重新选择"
   },
   "sources": [
     {

@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.6"
+VERSION = "4.1.7"
 
 import gw_tokens as T
 
@@ -3218,9 +3218,17 @@ class App:
         role = getattr(self, "style_role", "body") or "body"
         slot = self.style_store.setdefault(role, {})
         try:
-            slot["font"] = self.font_box.get()
+            f = self.font_box.get()
         except Exception:
-            pass
+            f = None
+        if f is not None:
+            slot["font"] = f
+            # 「四级标题」与正文共用 font_body 候选链（规则里没有独立的 font_h4）：
+            # 两处字体是同一项，改一个就同步另一个，免得 h4 槽里留着的旧字体把
+            # 正文刚选的字体顶回默认（界面选「仿宋_GB2312」，生成却是「仿宋」）。
+            if ROLE_CFG.get(role, ("",))[0] == "font_body":
+                for _r in ("body", "h4"):
+                    self.style_store.setdefault(_r, {})["font"] = f
         try:
             slot["size"] = self.size_box.get()
         except Exception:
@@ -3291,12 +3299,15 @@ class App:
         """把 6 个角色的样式写进 cfg（collect 用）。font_* 保持候选链：当前项置顶。"""
         size_map = dict(("%s %s" % (n, g), g) for n, g in SIZE_CHOICES)
         self._stash_style()
+        written = set()
         for key, _label in STYLE_ROLES:
             fk, sk, bk, ik = ROLE_CFG[key]
             slot = self.style_store.get(key) or {}
             f = slot.get("font") or ""
-            base_font = list(base.get(fk) or base.get("font_body") or [])
-            cfg[fk] = [f] + [x for x in base_font if x != f] if f else list(base_font)
+            if fk not in written:
+                base_font = list(base.get(fk) or base.get("font_body") or [])
+                cfg[fk] = [f] + [x for x in base_font if x != f] if f else list(base_font)
+                written.add(fk)
             sz = size_map.get(slot.get("size"))
             if sz is not None:
                 cfg[sk] = sz
@@ -7463,6 +7474,9 @@ class App:
                 t["size"] = s.get("title_size", t.get("size"))
                 t["bold"] = bool(s.get("title_bold", False))
                 t["italic"] = bool(s.get("title_italic", False))
+            # 四级标题与正文共用 font_body：老设置里 h4 槽可能还是旧字体，统一跟着正文走
+            if self.style_store.get("body", {}).get("font"):
+                self.style_store.setdefault("h4", {})["font"] = self.style_store["body"]["font"]
             self._sync_style_ui()
             self.line_value.set(str(s.get("line", "29")))
             self.unit_box.set(s.get("unit", "磅"))
