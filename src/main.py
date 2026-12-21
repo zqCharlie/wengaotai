@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.5"
+VERSION = "4.1.6"
 
 import gw_tokens as T
 
@@ -2178,16 +2178,31 @@ class App:
         return False
 
     def _maybe_show_manual(self):
-        """启动时按偏好自动弹用户手册：
+        """启动时自动展示用户手册：
 
-        「设置 → 主题」和手册页脚共用同一个「启动时显示用户手册」开关，默认不勾选，
-        新装第一次启动不自动弹手册；勾选后每次启动才自动打开。随时可按 F1
-        或从帮助菜单打开。
+        - 首次打开（没有任何使用记录：没有设置文件、排版历史等）：自动展示一次
+          手册方便新用户上手，但「启动时显示用户手册」保持不勾选（不替用户打开
+          偏好），并立刻落盘设置标记已用过，下次启动不再自动弹出。
+        - 之后启动：仅在「设置 → 主题」或手册页脚勾选了「启动时显示用户手册」
+          时才自动打开。随时可按 F1 或从帮助菜单打开。
         """
         if globals().get("DISABLE_MANUAL_AUTO"):
             return
-        if not getattr(self, "manual_show", None) or not self.manual_show.get():
-            return
+        pref = bool(getattr(self, "manual_show", None) and self.manual_show.get())
+        if not pref:
+            try:
+                seen = self._usage_seen()
+            except Exception:
+                seen = True
+            if seen or getattr(self, "_manual_intro_done", False):
+                return
+            # 首次打开：展示一次手册，不勾选「启动时显示用户手册」；
+            # 立刻保存设置（写入 manual_show=False），避免非正常退出后反复弹出。
+            self._manual_intro_done = True
+            try:
+                self.save_settings()
+            except Exception:
+                pass
         try:
             self.root.after(500, self.open_manual)
         except Exception:

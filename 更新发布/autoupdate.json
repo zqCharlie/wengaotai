@@ -4,18 +4,18 @@
   "app": {
     "name": "WengaoTai",
     "exe": "文稿台.exe",
-    "version": "4.1.5",
+    "version": "4.1.6",
     "platform": "win64"
   },
   "paths": {
-    "dist": "../../dist_v4.1.5/文稿台.exe",
+    "dist": "../../dist_v4.1.6/文稿台.exe",
     "out": "release",
     "sign_key": "keys/update_private.key",
     "manifest_name": "latest.json",
     "client_config": "../src/gw_update_config.py"
   },
   "release": {
-    "notes": "用户手册页脚「启动时显示用户手册」默认不勾选\n设置-主题页去掉多余说明文字与「打开用户手册」按钮\n修复主按钮禁用时悬停移开仍残留红底、文字看不清"
+    "notes": "首次打开（之前没用过）自动展示一次用户手册\n「启动时显示用户手册」保持不勾选，之后不自动弹\n首次展示后立即保存设置，勾选后才每次自动打开"
   },
   "sources": [
     {

@@ -1,4 +1,4 @@
-# 文稿台（WengaoTai）v4.1.5
+# 文稿台（WengaoTai）v4.1.6
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
@@ -7,8 +7,8 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.5>（下载 `WengaoTai-4.1.5-win64.zip`），解压后运行 `文稿台.exe`。
-- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.6>（下载 `WengaoTai-4.1.6-win64.zip`），解压后运行 `文稿台.exe`。
+- 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选：全新安装首次打开时会自动展示一次用户手册，但不会勾选该开关；之后启动仅在勾选时自动弹出，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
 
 ## 自动更新
@@ -47,10 +47,10 @@ python src\main.py --ui-geometry       # 界面几何自检
 ## 构建安装包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.5 --workpath ..\build_v4.1.5 文稿台.spec
+python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.6 --workpath ..\build_v4.1.6 文稿台.spec
 ```
 
-产物：`dist_v4.1.5/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+产物：`dist_v4.1.6/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
 
 ## 发布新版本
 
@@ -58,10 +58,10 @@ python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.5 --workpath ..\build_
 
 ```powershell
 # 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
-python 更新发布\tools\bump_version.py 4.1.5
+python 更新发布\tools\bump_version.py 4.1.6
 
 # 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 更新发布/release/github 与 release/gitee）
-python 更新发布\tools\publish_release.py --version 4.1.5 --source gitee --offline-check
+python 更新发布\tools\publish_release.py --version 4.1.6 --source gitee --offline-check
 #    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
 
 # 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
@@ -90,6 +90,13 @@ python 更新发布\tools\publish_release.py --version 4.1.5 --source gitee --of
 | `第三方许可/` | 第三方组件授权说明 |
 
 ## 版本说明
+
+### v4.1.6
+
+- 全新安装首次打开文稿台（之前没有使用记录）时，自动展示一次用户手册方便新手上手；「启动时显示用户手册」保持不勾选，不会替用户打开该偏好。
+- 首次展示后立即保存设置（`manual_show: false`），之后启动不再自动弹出；正常关闭或异常退出都不会重复弹出。
+- 之后仅在用户勾选「启动时显示用户手册」（设置 → 主题页末或手册页脚）时每次启动自动打开；已有使用记录的老用户升级后不会自动弹手册。
+- 内置用户手册同步更新「第一次用」「设置 → 主题」「常见问题」中关于首次展示与开关默认不勾选的说明。
 
 ### v4.1.5
 
