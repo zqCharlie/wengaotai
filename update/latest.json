@@ -1,12 +1,12 @@
 {
-  "version": "4.1.3",
-  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.3/WengaoTai-4.1.3-win64.zip",
-  "sha256": "d7a28299d8d39ed7381ee223a4758edd8b013d1b395c5664fdd8d024eb3c9807",
-  "size": 32217600,
+  "version": "4.1.4",
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.4/WengaoTai-4.1.4-win64.zip",
+  "sha256": "31480fa77793c9b3a68caaa861c3613b95348bc2416900ce23323e4c9c8242b9",
+  "size": 32212338,
   "exe": "文稿台.exe",
-  "notes": "文稿台 v4.1.3：更新源改为 Gitee 优先并同步 GitHub 镜像仓库；自动更新/重启不再弹出命令行窗口；用户手册去掉关闭按钮与副标题、支持在线阅读，修复目录跳转与滚动条不同步并支持连续滚动阅读；帮助菜单「检查更新」去掉省略号。",
+  "notes": "用户手册去掉「在线阅读」入口\n设置-主题-「启动时显示用户手册」移到页末\n检查更新弹窗精简信息，更新日志按条换行展示\n修复启动时未自动检查更新的问题",
   "mandatory": false,
-  "published_at": "2026-12-21T05:51:15Z",
-  "signature": "9d3a4478e355283feaae467fb4625adf5ef9f527569e579e2b65cf8c3975490bf56a5a363d00c7fa3e87a95bd09766653b0d43ff86e64a19c63c0f867e845e04",
+  "published_at": "2026-12-21T06:21:14Z",
+  "signature": "7b22c3266f62064e698253262afd7a4db35a4f322e0ccda63e6b475774c9a93aabc5f4a53ba4e333d5182f5ffdbb300ad34f421d0f28dd4d18adc6259f59e801",
   "key_id": "d45138d83305519a"
 }
