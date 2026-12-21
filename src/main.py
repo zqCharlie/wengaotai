@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.7"
+VERSION = "4.1.8"
 
 import gw_tokens as T
 
@@ -3072,10 +3072,14 @@ class App:
         r2 = tk.Frame(parent, bg=PANEL)
         r2.pack(fill="x", pady=(self.px(6), 0), **pad)
         self._check(r2, "指定目录", self.use_custom_dir).pack(side="left")
-        self.dir_label = tk.Label(r2, text="与原文件同目录", font=self.f_ui_s, fg=FAINT,
-                                  bg=PANEL, anchor="w", cursor="hand2")
+        self.dir_label = tk.Label(r2, text="数据目录（temp 临时工作稿）", font=self.f_ui_s,
+                                  fg=FAINT, bg=PANEL, anchor="w", cursor="hand2")
         self.dir_label.pack(side="left", padx=(self.sp("s3"), 0), fill="x", expand=True)
         self.dir_label.bind("<Button-1>", lambda e: self.choose_dir())
+        try:
+            self.use_custom_dir.trace_add("write", lambda *a: self._refresh_dir_label())
+        except Exception:
+            pass
 
         self.editors = find_editors()
         # 找不到 Word / WPS 时不留一个只有「跟随系统」的空下拉：那等于没得选
@@ -3092,8 +3096,9 @@ class App:
             self.editor_box.set(self.editor_choices[0][0])
             self.editor_box.pack(side="left")
 
-        tk.Label(parent, text="存为“原名_排版.docx”，原文件不动。", font=self.f_ui_xs,
-                 fg=FAINT, bg=PANEL, anchor="w").pack(fill="x", pady=(self.px(9), 0), **pad)
+        tk.Label(parent, text="排版中间稿存数据目录 temp，不写源文件目录；「导出」默认回源文件目录。",
+                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w", justify="left",
+                 wraplength=self.px(486)).pack(fill="x", pady=(self.px(9), 0), **pad)
 
         self._section(parent, "预览")
         row, cell = self._label_row(parent, "预览用")
@@ -4219,7 +4224,7 @@ class App:
             return
         try:
             size, count = P.cache_usage()
-            lbl.configure(text="缓存占用 %s（%d 个文件）：预览、改判试排稿与转换中间文件"
+            lbl.configure(text="缓存占用 %s（%d 个文件）：预览、排版中间稿、改判试排稿与转换中间文件"
                                % (P._fmt_size(size), count))
         except Exception:
             pass
@@ -4650,19 +4655,26 @@ class App:
             path = filedialog.asksaveasfilename(
                 parent=self.root, title="导出排版结果",
                 defaultextension=".docx", initialfile=name + ".docx",
-                initialdir=os.path.dirname(src) or os.getcwd(),
+                initialdir=self._export_dir_for(f),
                 filetypes=[("Word 文档", "*.docx")])
             if not path:
                 return False
+        pdf_dst = None
         try:
             path = os.path.abspath(path)
             if os.path.abspath(src) != path:
                 shutil.copy2(src, path)
+            # 「同时导出 PDF」的稿子在工作区里有同名 PDF：导出时一起带到成品旁边
+            pdf_src = C.sibling_pdf(src)
+            if pdf_src:
+                pdf_dst = os.path.splitext(path)[0] + ".pdf"
+                if os.path.abspath(pdf_src) != os.path.abspath(pdf_dst):
+                    shutil.copy2(pdf_src, pdf_dst)
         except Exception as ex:
             self._notify("导出失败：%s" % ex, "err")
             return False
         self.wiz.exported[cur] = path
-        self._log("已导出：%s" % path, "ok")
+        self._log("已导出：%s%s" % (path, "（含同名 PDF）" if pdf_dst else ""), "ok")
         self._notify("已导出 %s" % os.path.basename(path), "ok")
         # 导出成功 = 这一批做完了：进第 4 步「完成」，节点条上的终点亮起来
         try:
@@ -6304,21 +6316,87 @@ class App:
         if d:
             self.out_dir = d
             self.use_custom_dir.set(True)
-            if hasattr(self, "dir_label"):
-                self.dir_label.configure(text=elide(d, self.tk_ui_s, self.px(200)), fg=INK)
+            self._refresh_dir_label()
+
+    def _refresh_dir_label(self):
+        """「指定目录」旁那行说明：未指定时显示默认落到数据目录 temp。"""
+        lbl = getattr(self, "dir_label", None)
+        if lbl is None:
+            return
+        try:
+            if self.use_custom_dir.get() and self.out_dir:
+                lbl.configure(text=elide(self.out_dir, self.tk_ui_s, self.px(200)), fg=INK)
+            elif self.use_custom_dir.get():
+                lbl.configure(text="未选择目录，点击选择", fg=FAINT)
+            else:
+                lbl.configure(text="数据目录（temp 临时工作稿）", fg=FAINT)
+        except Exception:
+            pass
+
+    def _export_dir_for(self, f):
+        """导出/报告默认目录：源文件所在目录（迭代17：导出默认跳回源文件目录）。"""
+        p = (f.get("path") or "") if f else ""
+        d = os.path.dirname(os.path.abspath(p)) if p else ""
+        if d and os.path.isdir(d):
+            return d
+        if self.use_custom_dir.get() and self.out_dir and os.path.isdir(self.out_dir):
+            return self.out_dir
+        return os.getcwd()
+
+    def _export_dir_for_result(self, path):
+        """校验窗里拿的是结果路径：找到对应源文件，导出报告仍默认回源文件目录。"""
+        rp = os.path.normcase(os.path.abspath(path)) if path else ""
+        for f in getattr(self, "files", []) or []:
+            for key in ("out", "path"):
+                v = f.get(key) or ""
+                if rp and v and os.path.normcase(os.path.abspath(v)) == rp:
+                    return self._export_dir_for(f)
+        d = os.path.dirname(os.path.abspath(path)) if path else ""
+        work = os.path.normcase(os.path.abspath(P.work_dir()))
+        if d and os.path.isdir(d) and os.path.normcase(d) != work:
+            return d
+        return os.path.expanduser("~")
+
+    def _purge_work_drafts(self, keep_paths=()):
+        """默认工作区里只保留本批仍有效的结果；重排同一份稿不再堆出「(2)」副本。"""
+        keep = set()
+        for p in keep_paths or ():
+            if p:
+                keep.add(os.path.normcase(os.path.abspath(p)))
+        d = P.work_dir()
+        try:
+            names = os.listdir(d)
+        except Exception:
+            return 0
+        removed = 0
+        for name in names:
+            p = os.path.abspath(os.path.join(d, name))
+            if os.path.normcase(p) in keep:
+                continue
+            if not os.path.isfile(p) or not name.lower().endswith((".docx", ".pdf")):
+                continue
+            try:
+                os.remove(p)
+                removed += 1
+            except Exception:
+                pass
+        return removed
 
     def _open_out(self):
         target = ""
-        for f in self.files:
-            if f.get("out"):
-                target = os.path.dirname(f["out"])
-                break
-        if not target and self.use_custom_dir.get() and self.out_dir:
+        if self.use_custom_dir.get() and self.out_dir and os.path.isdir(self.out_dir):
             target = self.out_dir
+        else:
+            for f in self.files:
+                p = f.get("path") or ""
+                d = os.path.dirname(os.path.abspath(p)) if p else ""
+                if d and os.path.isdir(d):
+                    target = d
+                    break
         if target and os.path.isdir(target):
             os.startfile(target)
         else:
-            self._notify("还没有输出目录，先排一份文件", "warn")
+            self._notify("还没有可打开的目录，先添加并排一份文件", "warn")
 
     def _row_menu(self, idx, event=None):
         f = self.files[idx]
@@ -6336,7 +6414,8 @@ class App:
                                                       f.get("out") or f["path"]))
             m.add_command(label="导出校验报告",
                           command=lambda: self._export_report(f["check"],
-                                                              f.get("out") or f["path"]))
+                                                              f.get("out") or f["path"],
+                                                              initialdir=self._export_dir_for(f)))
             m.add_command(label="重新校验", command=lambda: self._check_one(idx))
         m.add_separator()
         if self.editors.get("word"):
@@ -6426,11 +6505,11 @@ class App:
         bad = [r for r in reps if r[1].count(C.ERR)]
         CheckDialog(self, (bad or reps)[0][1], (bad or reps)[0][0])
 
-    def _export_report(self, rep, path):
+    def _export_report(self, rep, path, initialdir=None):
         base = os.path.splitext(os.path.basename(path))[0] + "_校验报告.md"
         target = filedialog.asksaveasfilename(
             title="导出校验报告", defaultextension=".md", initialfile=base,
-            initialdir=os.path.dirname(os.path.abspath(path)),
+            initialdir=initialdir or self._export_dir_for_result(path),
             filetypes=[("Markdown", "*.md"), ("所有文件", "*.*")])
         if not target:
             return
@@ -7103,15 +7182,18 @@ class App:
         if gt.get("启用"):
             self._log("装订线：距左边缘 %gmm，线粗 %g/8 磅"
                       % (gt.get("距左_mm", 10), gt.get("线粗_八分之一磅", 6)), "dim")
-        # 批次清单：输出到"输出目录"（未改目录时落到第一个待排文件旁边）
-        _first = self.files[todo[0]]["path"]
-        self.journal_path = J.path_for(custom or os.path.dirname(os.path.abspath(_first)))
-        if not custom:
-            self._log("批次清单：%s（中断后重开可接着排）"
-                      % os.path.basename(self.journal_path), "dim")
+        # 批次清单：统一放数据目录 jobs，不再落进源文件目录（迭代17）
+        self.journal_path = J.path_for(P.jobs_dir())
+        self._log("批次清单：%s（中断后重开可接着排）" % self.journal_path, "dim")
         _last = J.summary(self.journal_path)
         if _last:
             self._log(_last, "dim")
+        # 默认工作区：清掉本批不再使用的旧中间稿，重排不会堆出「(2)」副本；
+        # 「指定目录」为用户明确指定的成品目录，不清
+        if not custom:
+            keep = [f.get("out") for f in self.files
+                    if f.get("out") and f.get("status") == "已完成"]
+            self._purge_work_drafts(keep)
         self.running = True
         self.stop_flag = False
         self.failures = []
@@ -7144,7 +7226,8 @@ class App:
             if journal:
                 J.record(journal, path, "start")
             try:
-                out_dir = custom_out or os.path.dirname(os.path.abspath(path))
+                # 迭代17：中间稿落数据目录 temp/排版结果，不写进源文件目录
+                out_dir = custom_out or P.work_dir()
                 ov = ov_all.get(path)
                 if ov:
                     self.q.put(("log", "  结构改判 %d 处按人工判法排" % len(ov), "dim"))
@@ -7525,9 +7608,7 @@ class App:
             if s.get("out_dir") and os.path.isdir(s["out_dir"]):
                 self.out_dir = s["out_dir"]
                 self.use_custom_dir.set(bool(s.get("use_dir", False)))
-                if hasattr(self, "dir_label"):
-                    self.dir_label.configure(
-                        text=elide(self.out_dir, self.tk_ui_s, self.px(200)), fg=INK)
+                self._refresh_dir_label()
             if isinstance(s.get("headers"), list) and s["headers"]:
                 self.headers = [dict(new_header(), **h) for h in s["headers"]]
             if s.get("active_header"):

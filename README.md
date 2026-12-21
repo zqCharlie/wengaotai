@@ -1,4 +1,4 @@
-# 文稿台（WengaoTai）v4.1.7
+# 文稿台（WengaoTai）v4.1.8
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
@@ -7,9 +7,10 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.7>（下载 `WengaoTai-4.1.7-win64.zip`），解压后运行 `文稿台.exe`。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.8>（下载 `WengaoTai-4.1.8-win64.zip`），解压后运行 `文稿台.exe`。
 - 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选：全新安装首次打开时会自动展示一次用户手册，但不会勾选该开关；之后启动仅在勾选时自动弹出，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
+- 排版中间稿（`原名_排版.docx` / `.pdf`）存 `data/temp/排版结果/`，批次清单存 `data/jobs/.文稿台-批次.jsonl`，**不写入源文件所在目录**；「导出」保存框默认回到源文件所在目录（结果旁的 PDF 一并复制）。
 
 ## 自动更新
 
@@ -47,10 +48,10 @@ python src\main.py --ui-geometry       # 界面几何自检
 ## 构建安装包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.7 --workpath ..\build_v4.1.7 文稿台.spec
+python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.8 --workpath ..\build_v4.1.8 文稿台.spec
 ```
 
-产物：`dist_v4.1.7/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+产物：`dist_v4.1.8/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
 
 ## 发布新版本
 
@@ -58,10 +59,10 @@ python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.7 --workpath ..\build_
 
 ```powershell
 # 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
-python 更新发布\tools\bump_version.py 4.1.7
+python 更新发布\tools\bump_version.py 4.1.8
 
 # 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 更新发布/release/github 与 release/gitee）
-python 更新发布\tools\publish_release.py --version 4.1.7 --source gitee --offline-check
+python 更新发布\tools\publish_release.py --version 4.1.8 --source gitee --offline-check
 #    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
 
 # 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
@@ -90,6 +91,12 @@ python 更新发布\tools\publish_release.py --version 4.1.7 --source gitee --of
 | `第三方许可/` | 第三方组件授权说明 |
 
 ## 版本说明
+
+### v4.1.8
+
+- 排版中间稿（`原名_排版.docx` 与同名 `.pdf`）改存 `data/temp/排版结果/`，批次清单固定写 `data/jobs/.文稿台-批次.jsonl`，源文件所在目录不再出现任何临时文件。
+- 「导出」保存框默认定位回源文件所在目录（即使设置了指定输出目录也回源目录），文件名为 `原名_排版.docx`；结果旁的 PDF 一并复制，工作区里的结果保留。
+- 「完成后打开目录」与校验报告导出默认打开 / 保存到源文件目录；设置 → 导出页文案同步更新。
 
 ### v4.1.7
 

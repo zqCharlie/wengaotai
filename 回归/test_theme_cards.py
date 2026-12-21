@@ -138,6 +138,13 @@ def main():
         card = app.theme_cards[app.theme_key][0]
         ok("卡片可获得焦点", card.cget("takefocus") in (1, "1", True), repr(card.cget("takefocus")))
 
+        # 真实用户按键时设置窗处于激活态；无人值守跑回归时窗口可能没抢到系统焦点，
+        # 合成 <Escape> 会因顶层窗未激活而被 Tk 丢弃，这里显式先激活窗口
+        try:
+            app.settings_win.focus_force()
+            pump(root, 120)
+        except Exception:
+            pass
         app.settings_win.event_generate("<Escape>")
         pump(root, 200)
         ok("Esc 关掉二级窗", app.settings_win is None

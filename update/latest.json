@@ -1,12 +1,12 @@
 {
-  "version": "4.1.7",
-  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.7/WengaoTai-4.1.7-win64.zip",
-  "sha256": "1617ddfc377fe4d1e563673e10d4ec649ef2a5d151830868312f34aaf67f3a97",
-  "size": 32214002,
+  "version": "4.1.8",
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.8/WengaoTai-4.1.8-win64.zip",
+  "sha256": "25368478f06aa8b36aa0d457e2a5db4fdda9922f0aafc276e58720523f8f0765",
+  "size": 32216586,
   "exe": "文稿台.exe",
-  "notes": "修复「字体样式」选仿宋_GB2312、实际生成却是仿宋的问题\n正文与四级标题共用字体项，改任一处同步生效\n旧设置升级后自动沿用已选字体，无需重新选择",
+  "notes": "排版中间稿改存到数据目录 temp，源文件目录不再产生临时文件\n批次清单统一放到数据目录 jobs，源文件旁不再出现 jsonl\n点击「导出」默认定位回源文件目录，同名 PDF 一并带走",
   "mandatory": false,
-  "published_at": "2026-12-21T08:39:38Z",
-  "signature": "58ed7e9391f74251f67c96b2cc01ad72c59e9697eb273b7c29abf945d9a0cd8ddbabb336a443c3356efe42ff38dacbaf27859482282b18c9041124c95b9b760b",
+  "published_at": "2026-12-21T09:20:05Z",
+  "signature": "dafd69e4f26e34e09d20026a203cdd43f6b0577f913c74506dc07669990deb6309e28e78fe0450638a7ea5208748c77e58738028b4049764a50c24932b57d600",
   "key_id": "d45138d83305519a"
 }

@@ -17,7 +17,7 @@
 """
 APP_NAME = "WengaoTai"          # 仅字母数字与 ._-，用作更新工作目录与清单校验
 EXE_NAME = "文稿台.exe"
-APP_VERSION = "4.1.7"
+APP_VERSION = "4.1.8"
 STATE_CHANNEL = "stable"
 
 # 是否在启动后自动检查并定时检查（False 时只能从帮助菜单手动检查）

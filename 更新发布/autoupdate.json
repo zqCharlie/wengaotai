@@ -4,18 +4,18 @@
   "app": {
     "name": "WengaoTai",
     "exe": "文稿台.exe",
-    "version": "4.1.7",
+    "version": "4.1.8",
     "platform": "win64"
   },
   "paths": {
-    "dist": "../../dist_v4.1.7/文稿台.exe",
+    "dist": "../../dist_v4.1.8/文稿台.exe",
     "out": "release",
     "sign_key": "keys/update_private.key",
     "manifest_name": "latest.json",
     "client_config": "../src/gw_update_config.py"
   },
   "release": {
-    "notes": "修复「字体样式」选仿宋_GB2312、实际生成却是仿宋的问题\n正文与四级标题共用字体项，改任一处同步生效\n旧设置升级后自动沿用已选字体，无需重新选择"
+    "notes": "排版中间稿改存到数据目录 temp，源文件目录不再产生临时文件\n批次清单统一放到数据目录 jobs，源文件旁不再出现 jsonl\n点击「导出」默认定位回源文件目录，同名 PDF 一并带走"
   },
   "sources": [
     {

@@ -74,6 +74,20 @@ def temp_dir():
     return _sub("temp")
 
 
+def work_dir():
+    """排版中间稿目录：<data>/temp/排版结果（迭代17：不再写进源文件目录）。
+
+    排版时生成的 `原名_排版.docx` / PDF 暂存在这里，预览、校验都读它；
+    源文件目录保持干净，最终成品由「导出」另存到用户选定的位置。
+    """
+    d = os.path.join(temp_dir(), "排版结果")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        pass
+    return d
+
+
 def logs_dir():
     return _sub("logs")
 
