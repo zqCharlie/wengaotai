@@ -48,21 +48,21 @@ python src\main.py --ui-geometry       # 界面几何自检
 ## 构建安装包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\dist_v4.1.9 --workpath ..\build_v4.1.9 文稿台.spec
+python -m PyInstaller --noconfirm --clean build\文稿台.spec --distpath ..\dist_v4.1.9 --workpath ..\build_v4.1.9
 ```
 
 产物：`dist_v4.1.9/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
 
 ## 发布新版本
 
-发布工具在 `更新发布/tools/`：
+发布工具在 `release/tools/`：
 
 ```powershell
 # 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
-python 更新发布\tools\bump_version.py 4.1.9
+python release\tools\bump_version.py 4.1.9
 
-# 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 更新发布/release/github 与 release/gitee）
-python 更新发布\tools\publish_release.py --version 4.1.9 --source gitee --offline-check
+# 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 release/out/github 与 release/out/gitee）
+python release\tools\publish_release.py --version 4.1.9 --source gitee --offline-check
 #    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
 
 # 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
@@ -73,22 +73,33 @@ python 更新发布\tools\publish_release.py --version 4.1.9 --source gitee --of
 - `latest.json` 由发布工具生成并签名；Gitee 源（`gitee-release`）会把 zip 作为 Release 附件上传，清单中的 `url` 是 Release 附件绝对地址，manifest 提交到 `master:update/latest.json`；GitHub 镜像同理使用独立仓库 `zqCharlie/wengaotai` 的 Release 与 `master:update/latest.json`。
 - Gitee raw 对较大二进制需要登录，因此 zip 不放在仓库 `update/`，而是放 Releases 附件；`update/` 只保留 `latest.json`。
 - Gitee 同版本重发时若旧 Release 已存在，请先删除旧 Release 再发布，避免出现同名重复附件。
-- 签名私钥通过 `更新发布/keys/update_private.key` 或 `--sign-key` / 环境变量 `AUTOUPDATE_SIGN_KEY` 提供，切勿提交。
+- 签名私钥通过 `release/keys/update_private.key` 或 `--sign-key` / 环境变量 `AUTOUPDATE_SIGN_KEY` 提供，切勿提交。
 
 ## 目录结构
 
+仓库为全英文工程布局（v4.1.9 起，旧中文目录名已全部改名）：
+
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | 应用源码（`main.py` 入口，`gw_update.py` / `app_updater.py` 自动更新，`gw_manual.py` 内置手册阅读器，`gw_update_config.py` 只读更新配置） |
+| `src/main.py` | 界面入口（向导、设置、预览、状态机） |
+| `src/wengao/infra/` | 基础设施层（配置/路径/日志/迁移/动效/令牌/更新器），11 个模块 |
+| `src/wengao/doc/` | 文档层（解析/规则/排版/分页/测量/绘制/PDF/docx 写出），12 个模块 |
+| `src/wengao/check/` | 校验层（公文检查/诊断/几何自检），3 个模块 |
+| `src/wengao/ui/` | 界面层（主窗/向导/预览/步骤条/手册/作业调度），6 个模块 |
 | `update/` | 更新源清单 `latest.json`（最新版本的签名清单） |
-| `手册/` | 离线用户手册（`index.html`） |
-| `规则/` | 排版判据与 GB/T 9704-2012 参数 |
-| `示例/` | 可复现示例稿件 |
-| `回归/` | 排版与界面回归脚本及几何基线 |
-| `工具/`、`打包/` | 自检脚本、PyInstaller 配置（`version_info.txt`、manifest） |
-| `更新发布/` | 版本号升级、打包签名与发布工具（`autoupdate.json`） |
+| `manual/` | 离线用户手册（`index.html`） |
+| `rules/` | 排版判据与 GB/T 9704-2012 参数 |
+| `samples/` | 可复现示例稿件 |
+| `tests/` | 排版与界面回归脚本（30 个 `test_*.py`）、几何基线 `baseline/`、样稿 `样稿/` |
+| `tools/` | 自检与演示脚本 |
+| `build/` | PyInstaller 配置（`文稿台.spec`、`version_info.txt`、`app.manifest`） |
+| `release/` | 版本号升级、打包签名与发布工具（`autoupdate.json`、`tools/`） |
+| `docs/` | 设计与批次记录、过程台账（`开发过程/`） |
 | `使用说明.md`、`CHANGELOG.md` | 使用说明与版本记录 |
 | `第三方许可/` | 第三方组件授权说明 |
+
+依赖方向固定为 `infra ← doc ← check ← ui`（下层不 import 上层），由
+`tests/test_layers.py` 三重守卫（层表 / 允许矩阵 / 跨层反向扫描）拦截违规。
 
 ## 版本说明
 
@@ -96,6 +107,8 @@ python 更新发布\tools\publish_release.py --version 4.1.9 --source gitee --of
 - 校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）。
 - 设置 → 导出页去掉说明文字与留白；四个按钮统一 `secondary` 小号。
 - 质检整改：更新器升 win-auto-update v1.4.7（覆盖去 `/PURGE`、备份轮转、拒 elevated 自更新）；标签/release 对齐；更新拦截改 `exported_path`；回归入口可跑绿；表格居中生效；requirements 补 tkinterdnd2；文档版本对齐；示例生成物清理。
+- **目录全英文工程布局**：`打包/回归/工具/文档/更新发布/规则/手册/示例` → `build/tests/tools/docs/release/rules/manual/samples`；`release/release/` 收口为 `release/out/`。
+- **`src/` 收入 `wengao` 包**：32 个模块按 `infra ← doc ← check ← ui` 四层归位，`tests/test_layers.py` 拦截跨层反向依赖。资源查找链双名兼容（`rules/` 与老名 `规则/`），老客户端 exe 旁的规则目录不受影响。
 
 ### v4.1.9
 

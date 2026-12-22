@@ -1,0 +1,18 @@
+# 统一换行与二进制识别（质检 Q8）：仓库按 LF 存，构建机是 Windows，
+# 不声明的话 .ps1/.bat 取下来会带 LF 被 cmd 解析出错，docx/png 也会被当文本处理。
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.docx binary
+*.doc binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.exe binary
+*.zip binary
+*.pyc binary

@@ -1,0 +1,582 @@
+{
+ "版本": 1,
+ "说明": "判据注册表：id 稳定、enabled 可关、why/fix 给人看 | v3.1：soft 档并入「字体与字号」，原 R024（同族近似）撤销。",
+ "判据": {
+  "页面｜A# 纸张、四边页边距": {
+   "id": "R001",
+   "group": "页面",
+   "title": "A# 纸张、四边页边距",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "页面｜版心 # × # mm": {
+   "id": "R002",
+   "group": "页面",
+   "title": "版心 # × # mm",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "网格｜每页 # 行 / 每行约 # 字": {
+   "id": "R003",
+   "group": "网格",
+   "title": "每页 # 行 / 每行约 # 字",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为通知": {
+   "id": "R004",
+   "group": "文种",
+   "title": "识别为通知",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜文种识别置信度低（#）": {
+   "id": "R005",
+   "group": "文种",
+   "title": "文种识别置信度低（#）",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "对齐｜对齐 # 处不符": {
+   "id": "R006",
+   "group": "对齐",
+   "title": "对齐 # 处不符",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "识别｜结构识别": {
+   "id": "R007",
+   "group": "识别",
+   "title": "结构识别",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜标题": {
+   "id": "R008",
+   "group": "要素",
+   "title": "标题",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜主送机关": {
+   "id": "R009",
+   "group": "要素",
+   "title": "主送机关",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜成文日期": {
+   "id": "R010",
+   "group": "要素",
+   "title": "成文日期",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜发文机关署名": {
+   "id": "R011",
+   "group": "要素",
+   "title": "发文机关署名",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜要素顺序": {
+   "id": "R012",
+   "group": "要素",
+   "title": "要素顺序",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "页码｜页码：— # —，单页居右、双页居左": {
+   "id": "R013",
+   "group": "页码",
+   "title": "页码：— # —，单页居右、双页居左",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜发文字号格式": {
+   "id": "R014",
+   "group": "文字",
+   "title": "发文字号格式",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜主送机关收尾冒号": {
+   "id": "R015",
+   "group": "文字",
+   "title": "主送机关收尾冒号",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜有附件说明但没找到附件正文": {
+   "id": "R016",
+   "group": "要素",
+   "title": "有附件说明但没找到附件正文",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "几何｜几何核对跳过": {
+   "id": "R017",
+   "group": "几何",
+   "title": "几何核对跳过",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为命令（令）": {
+   "id": "R018",
+   "group": "文种",
+   "title": "识别为命令（令）",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜命令（令）缺法定要素": {
+   "id": "R019",
+   "group": "文种",
+   "title": "命令（令）缺法定要素",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "字符格式｜字体、字号、缩进、对齐、行距": {
+   "id": "R020",
+   "group": "字符格式",
+   "title": "字体、字号、缩进、对齐、行距",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜段中用全角空格对位": {
+   "id": "R021",
+   "group": "文字",
+   "title": "段中用全角空格对位",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为公报": {
+   "id": "R022",
+   "group": "文种",
+   "title": "识别为公报",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "字体字号｜字体字号 # 处不符": {
+   "id": "R023",
+   "group": "字体字号",
+   "title": "字体字号 # 处不符",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为公告": {
+   "id": "R025",
+   "group": "文种",
+   "title": "识别为公告",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为通告": {
+   "id": "R026",
+   "group": "文种",
+   "title": "识别为通告",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为议案": {
+   "id": "R027",
+   "group": "文种",
+   "title": "识别为议案",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "缩进｜缩进 # 处不符": {
+   "id": "R028",
+   "group": "缩进",
+   "title": "缩进 # 处不符",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜标题里出现书名号": {
+   "id": "R029",
+   "group": "文字",
+   "title": "标题里出现书名号",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为纪要": {
+   "id": "R030",
+   "group": "文种",
+   "title": "识别为纪要",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜会议纪要格式": {
+   "id": "R031",
+   "group": "要素",
+   "title": "会议纪要格式",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为请示": {
+   "id": "R032",
+   "group": "文种",
+   "title": "识别为请示",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为报告": {
+   "id": "R033",
+   "group": "文种",
+   "title": "识别为报告",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为批复": {
+   "id": "R034",
+   "group": "文种",
+   "title": "识别为批复",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为函": {
+   "id": "R035",
+   "group": "文种",
+   "title": "识别为函",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为意见": {
+   "id": "R036",
+   "group": "文种",
+   "title": "识别为意见",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为通报": {
+   "id": "R037",
+   "group": "文种",
+   "title": "识别为通报",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为决定": {
+   "id": "R038",
+   "group": "文种",
+   "title": "识别为决定",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜识别为决议": {
+   "id": "R039",
+   "group": "文种",
+   "title": "识别为决议",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜层次序号跳级": {
+   "id": "R040",
+   "group": "文字",
+   "title": "层次序号跳级",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜附件正文另起一页": {
+   "id": "R041",
+   "group": "要素",
+   "title": "附件正文另起一页",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜附件名称与附件标题不一致": {
+   "id": "R042",
+   "group": "要素",
+   "title": "附件名称与附件标题不一致",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜附件说明为空": {
+   "id": "R043",
+   "group": "要素",
+   "title": "附件说明为空",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜抄送": {
+   "id": "R044",
+   "group": "版记",
+   "title": "抄送",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜抄送行末尾缺句号": {
+   "id": "R045",
+   "group": "版记",
+   "title": "抄送行末尾缺句号",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜印发机关和日期": {
+   "id": "R046",
+   "group": "版记",
+   "title": "印发机关和日期",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜贴版心下边缘": {
+   "id": "R047",
+   "group": "版记",
+   "title": "贴版心下边缘",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜可能出现此页无正文": {
+   "id": "R048",
+   "group": "版记",
+   "title": "可能出现此页无正文",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜没认出文种": {
+   "id": "R049",
+   "group": "文种",
+   "title": "没认出文种",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜附注": {
+   "id": "R050",
+   "group": "要素",
+   "title": "附注",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜发文字号编了虚位": {
+   "id": "R051",
+   "group": "文字",
+   "title": "发文字号编了虚位",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜日期用了汉字数字": {
+   "id": "R052",
+   "group": "文字",
+   "title": "日期用了汉字数字",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜通知缺法定要素": {
+   "id": "R053",
+   "group": "文种",
+   "title": "通知缺法定要素",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "表格｜表格字号 小四 #": {
+   "id": "R054",
+   "group": "表格",
+   "title": "表格字号 小四 #",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "页面｜纸张与页边距": {
+   "id": "R055",
+   "group": "页面",
+   "title": "纸张与页边距",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版头｜机关标志字号偏小": {
+   "id": "R056",
+   "group": "版头",
+   "title": "机关标志字号偏小",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "要素｜标题字号": {
+   "id": "R057",
+   "group": "要素",
+   "title": "标题字号",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜发文字号括号不对（用了方头括号）": {
+   "id": "R058",
+   "group": "文字",
+   "title": "发文字号括号不对（用了方头括号）",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜序号不连续": {
+   "id": "R059",
+   "group": "文字",
+   "title": "序号不连续",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "页码｜没有页码": {
+   "id": "R060",
+   "group": "页码",
+   "title": "没有页码",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "印章｜印章 # mm、衬于文字下方": {
+   "id": "R061",
+   "group": "印章",
+   "title": "印章 # mm、衬于文字下方",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "印章｜开了印章但文档里没有印章图片": {
+   "id": "R062",
+   "group": "印章",
+   "title": "开了印章但文档里没有印章图片",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "行距｜行距 # 处不符": {
+   "id": "R063",
+   "group": "行距",
+   "title": "行距 # 处不符",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜主送机关末尾没有冒号": {
+   "id": "R064",
+   "group": "文字",
+   "title": "主送机关末尾没有冒号",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜版记未贴版心下边缘": {
+   "id": "R065",
+   "group": "版记",
+   "title": "版记未贴版心下边缘",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜缺印发机关和印发日期": {
+   "id": "R066",
+   "group": "版记",
+   "title": "缺印发机关和印发日期",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜没有印发机关和日期": {
+   "id": "R067",
+   "group": "版记",
+   "title": "没有印发机关和日期",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "空格｜段中多余空格 # 处": {
+   "id": "R068",
+   "group": "空格",
+   "title": "段中多余空格 # 处",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜版记缺印发机关和印发日期": {
+   "id": "R069",
+   "group": "版记",
+   "title": "版记缺印发机关和印发日期",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "版记｜抄送行缺抄送：标识": {
+   "id": "R070",
+   "group": "版记",
+   "title": "抄送行缺抄送：标识",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文种｜请示缺法定要素": {
+   "id": "R071",
+   "group": "文种",
+   "title": "请示缺法定要素",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "字体与字号｜字体与字号 # 处不符": {
+   "id": "R072",
+   "group": "字体与字号",
+   "title": "字体与字号 # 处不符",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  },
+  "文字｜段落开头用空格凑缩进": {
+   "id": "R072",
+   "group": "文字",
+   "title": "段落开头用空格凑缩进",
+   "enabled": true,
+   "why": "",
+   "fix": ""
+  }
+ }
+}

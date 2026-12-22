@@ -2,24 +2,39 @@
 __pycache__/
 *.pyc
 *.log
-*.bak
 *.exe
 data/
 build/
 dist/
-更新发布/release/
-更新发布/keys/
-更新发布/keygen.out
 
-# 运行生成物（示例目录只放源样稿 docx）
-示例/*_排版*.docx
-示例/*.pdf
-示例/*首页.png
-示例/.文稿台-*.jsonl
-回归/输出/
-回归/_fake_font.ttf
+# 发布产物与私钥：源码仓库里只留 release/ 的配置与工具
+release/out/
+release/keys/
+release/keygen.out
+
+# 备份与旧格式残留（质检 Q8）
+*.bak
+*.bak.*
+~$*
+
+# 运行生成物（samples/ 只放源 docx）
+samples/*_排版*.docx
+samples/*.pdf
+samples/*首页.png
+tests/输出/
+tests/结果/
+tests/ux_shots/
+tests/_fake_font.ttf
+# 批次清单含源文件绝对路径，任何目录下都不入库
+.文稿台-*.jsonl
+**/.文稿台-*.jsonl
+
+# 数据目录覆盖文件（本机绝对路径，绝不能进仓库——一旦入库，
+# 别人拉下来跑源码就会把 data 写到他那台机器的这个路径下）
+文稿台数据目录.txt
 
 # 调试残留
 _dbg.py
 ux_verify*.py
+ux_verify*.log
 *.fault

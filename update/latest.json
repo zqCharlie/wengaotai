@@ -1,12 +1,12 @@
 {
   "version": "4.1.9",
-  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.9/WengaoTai-4.1.9-win64.zip",
+  "url": "https://gitee.com/zqcharlie9/wengaotai/releases/download/v4.1.9/WengaoTai-4.1.9-win64.zip",
   "sha256": "8871b483902456c881452d1e544d8dee2e935c71734f6ebd9fb294f29dfa1b0a",
   "size": 31963699,
   "exe": "文稿台.exe",
   "notes": "校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）\n设置→导出页去掉说明文字与留白，四个按钮统一样式\n质检整改：更新器升级（更新不再误删同目录文件）、版本标签对齐、更新拦截修复、回归入口可跑绿、表格居中修复、依赖补全",
   "mandatory": false,
   "published_at": "2026-12-22T03:57:24Z",
-  "signature": "fc855fdeeef7736db6a3133101587146748671ce23f53415a0ab9a4451b3b939154b7a245e908498e2e1e7ec16cff1fe00728749234c7d17b96b02795c612505",
+  "signature": "e6144b1a12af5c7b9d921ea6f68a88947b7ba54995d47ed7bba2802f0f8a2fe47bc1082400c5d7b89530e98278c7201e12f4515af6dc39a5b07378dbf63ca801",
   "key_id": "d45138d83305519a"
 }

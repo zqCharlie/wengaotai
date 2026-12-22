@@ -1,0 +1,125 @@
+{
+  "preset": "gb9704",
+  "styles": {
+    "body": {
+      "font": "仿宋",
+      "size": "三号 16",
+      "bold": false,
+      "italic": false
+    },
+    "title": {
+      "font": "方正小标宋简体",
+      "size": "二号 22",
+      "bold": false,
+      "italic": false
+    },
+    "h1": {
+      "font": "黑体",
+      "size": "三号 16",
+      "bold": false,
+      "italic": false
+    },
+    "h2": {
+      "font": "楷体",
+      "size": "三号 16",
+      "bold": false,
+      "italic": false
+    },
+    "h3": {
+      "font": "仿宋",
+      "size": "三号 16",
+      "bold": true,
+      "italic": false
+    },
+    "h4": {
+      "font": "仿宋",
+      "size": "三号 16",
+      "bold": false,
+      "italic": false
+    }
+  },
+  "font": "仿宋",
+  "size": "三号 16",
+  "title_font": "方正小标宋简体",
+  "title_size": "二号 22",
+  "body_bold": false,
+  "body_italic": false,
+  "title_bold": false,
+  "title_italic": false,
+  "line": "29",
+  "unit": "磅",
+  "indent": "2",
+  "margins": {
+    "top": "37",
+    "bottom": "35",
+    "left": "28",
+    "right": "26"
+  },
+  "pdf": false,
+  "open_after": false,
+  "pagenum": true,
+  "del_blank": true,
+  "auto_check": true,
+  "pos": "奇偶页外侧",
+  "out_dir": "",
+  "use_dir": false,
+  "header_on": false,
+  "active_header": "h1",
+  "editor": "",
+  "preview_engine": "auto",
+  "preview_engine_user": true,
+  "inline_h2": true,
+  "theme": "fluent",
+  "motion": "auto",
+  "manual_show": false,
+  "headers": [
+    {
+      "id": "h1",
+      "name": "示例 · 市政府文件",
+      "org": "示例市人民政府文件",
+      "font": "",
+      "org_size": 0,
+      "zh": "示府",
+      "year": "2026",
+      "num": "1",
+      "qfr": "",
+      "fenhao": "",
+      "miji": "",
+      "jinji": "",
+      "star": false,
+      "pad_top_mm": 35
+    },
+    {
+      "id": "h2",
+      "name": "示例 · 集团公司文件",
+      "org": "示例集团有限公司文件",
+      "font": "",
+      "org_size": 0,
+      "zh": "示例集团",
+      "year": "2026",
+      "num": "8",
+      "qfr": "",
+      "fenhao": "",
+      "miji": "",
+      "jinji": "",
+      "star": false,
+      "pad_top_mm": 35
+    }
+  ],
+  "banji": {
+    "on": false,
+    "cc": "",
+    "org": "",
+    "date": "",
+    "pin": true
+  },
+  "parts": {
+    "gutter_on": false,
+    "gutter_dist": "10",
+    "gutter_w": "6",
+    "bracket_on": true
+  },
+  "recent": [],
+  "overrides": {},
+  "geom": "1385x943+267+93"
+}

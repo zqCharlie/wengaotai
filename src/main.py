@@ -19,21 +19,21 @@ import time
 import tkinter as tk
 from tkinter import filedialog, font as tkfont
 
-import gw_config
-import gw_engine as E
-import gw_check as C
-import gw_motion as MO
-import gw_paths as P
-import gw_preview as PV
-import gw_rules as R
-import gw_journal as J
-import gw_diag as DG
-import gw_ui as UI
-import gw_wizard as WZ
-import gw_stepper as STEP
-import gw_manual as MAN
-import gw_update as UPD
-import gw_update_config as UCFG
+from wengao.infra import gw_config
+from wengao.doc import gw_engine as E
+from wengao.check import gw_check as C
+from wengao.infra import gw_motion as MO
+from wengao.infra import gw_paths as P
+from wengao.ui import gw_preview as PV
+from wengao.doc import gw_rules as R
+from wengao.infra import gw_journal as J
+from wengao.check import gw_diag as DG
+from wengao.ui import gw_ui as UI
+from wengao.ui import gw_wizard as WZ
+from wengao.ui import gw_stepper as STEP
+from wengao.ui import gw_manual as MAN
+from wengao.infra import gw_update as UPD
+from wengao.infra import gw_update_config as UCFG
 
 # 被测试/截图/回归脚本以模块方式 import（__name__ != "__main__"）时默认关掉
 # 「启动弹手册」与「后台自动检查更新」两个副作用；直接运行或打包后的 EXE 均为
@@ -51,7 +51,7 @@ except Exception:
 APP_TITLE = "文稿台 · 公文排版"
 VERSION = "4.1.9"
 
-import gw_tokens as T
+from wengao.infra import gw_tokens as T
 
 # 文档里的红（红头、分隔线）属于公文内容，不随界面主题变
 RED_DOC = T.DOC_RED
@@ -78,7 +78,7 @@ THEME_KEYS = tuple(_MAP.keys())
 # 界面尺度（与主题无关，来自令牌；设计像素，用时经 px() 换算）
 H_SM, H_MD, H_LG = T.CONTROL["sm"], T.CONTROL["md"], T.CONTROL["lg"]
 
-# 按钮：三尺寸（s/m/l）对到令牌里的高度档（30/40/46），两个方向都能查
+# 按钮：三尺寸（s/m/l）对到令牌里的高度档（24/28/36），两个方向都能查
 BTN_SIZE_BUCKET = {"xs": "xs", "s": "sm", "m": "md", "l": "lg"}
 BUCKET_SIZE = {"xs": "s", "md": "m", "lg": "l"}
 BTN_LEVELS = ("primary", "secondary", "text", "danger")
@@ -251,6 +251,9 @@ LOG_WORDS = (
     ("sign", "署名"), ("figure", "图片"), ("table", "表格"), ("blank", "空行"),
     ("h1", "一级标题"), ("h2", "二级标题"), ("h3", "三级标题"), ("h4", "四级标题"),
 )
+
+
+_DND_PENDING_NOTE = ""      # 拖放组件导入失败的说明，App 建好后补进日志（质检 Q6）
 
 
 def nice_log(text):
@@ -455,17 +458,23 @@ MANUAL_NAME = "index.html"
 
 
 def manual_file():
-    """找手册网页：解包目录 / 源码根 / EXE 旁 / 工作目录，先找到先用。"""
-    here = os.path.dirname(os.path.abspath(__file__))
-    root = os.path.dirname(here)
+    """找手册网页：解包目录 / 项目根 / EXE 旁 / 工作目录，先找到先用。
+
+    目录名用 gw_paths.app_dir() 判根，不在这里数「上一级」——阶段 2 把 src/
+    收成 src/wengao/ 之后，层级多一层，写死 dirname 就会指到 src/ 里去。
+    """
+    root = P.app_dir()
     cands = []
     meipass = getattr(sys, "_MEIPASS", "")
     if meipass:
-        cands.append(os.path.join(meipass, "手册", MANUAL_NAME))
-    cands.append(os.path.join(root, "手册", MANUAL_NAME))
+        cands.append(os.path.join(meipass, "manual", MANUAL_NAME))
+    for name in ("manual", "手册"):
+        cands.append(os.path.join(root, name, MANUAL_NAME))
     if getattr(sys, "frozen", False):
-        cands.append(os.path.join(os.path.dirname(sys.executable), "手册", MANUAL_NAME))
-    cands.append(os.path.join(os.getcwd(), "手册", MANUAL_NAME))
+        for name in ("manual", "手册"):
+            cands.append(os.path.join(os.path.dirname(sys.executable), name, MANUAL_NAME))
+    for name in ("manual", "手册"):
+        cands.append(os.path.join(os.getcwd(), name, MANUAL_NAME))
     for p in cands:
         if os.path.isfile(p):
             return p
@@ -1507,6 +1516,12 @@ class App:
             P.cleanup_crash(min_age_days=7)
         except Exception:
             pass
+        # 质检 Q6：拖放组件没装上时，日志里要有一句可查的原因（否则只是「拖不进去」）
+        if _DND_PENDING_NOTE:
+            try:
+                self._log(_DND_PENDING_NOTE, "err")
+            except Exception:
+                pass
 
     # ---------------------------------------------------------------- 基建
     def _peek_theme(self):
@@ -1621,14 +1636,19 @@ class App:
         mh = min(self.px(T.MINWIN["h"]), 620)
         self.root.minsize(mw, mh)
         base = os.path.dirname(os.path.abspath(__file__))
+        # 图标跟代码同目录；阶段 2 把代码收进 src/wengao/ 之后，图标仍留在 src/，
+        # 所以再往上一级看一眼，免得标题栏无声地退回默认图标。
+        icon_dirs = (base, os.path.dirname(base))
         try:
-            ico = os.path.join(base, "app.ico")
-            if os.path.exists(ico):
+            ico = next((os.path.join(d, "app.ico") for d in icon_dirs
+                        if os.path.exists(os.path.join(d, "app.ico"))), "")
+            if ico:
                 self.root.iconbitmap(ico)
             # 再挂一张 32px PNG 当默认小图标：标题栏、任务栏都用它，
             # 比让 Windows 自己从 ico 里挑帧清楚得多（弹窗会继承这一张）
-            png = os.path.join(base, "app-32.png")
-            if os.path.exists(png):
+            png = next((os.path.join(d, "app-32.png") for d in icon_dirs
+                        if os.path.exists(os.path.join(d, "app-32.png"))), "")
+            if png:
                 self._icon_img = tk.PhotoImage(file=png)
                 self.root.iconphoto(True, self._icon_img)
         except Exception:
@@ -2116,7 +2136,7 @@ class App:
         p = manual_file()
         if not p:
             self._notify("没找到用户手册文件", "err")
-            self._log("用户手册缺失：手册/%s" % MANUAL_NAME, "err")
+            self._log("用户手册缺失：manual/%s" % MANUAL_NAME, "err")
             return None
         win = self._sheet("用户手册", 1120, 760, resizable=True)
         # 迭代10：手册是独立阅读窗，不该是从属小窗——从属窗在 Windows 上
@@ -3819,7 +3839,7 @@ class App:
 
         每格画的是**这套主题自己的颜色**（不是当前主题的颜色），所以并排看就能比出差别；
         选中只改描边与对勾，不改任何尺寸——换主题、换选中都不许动布局，
-        几何回归靠这条（`回归/ui_geometry.py`）。
+        几何回归靠这条（`tests/ui_geometry.py`）。
         """
         p = self.px
         pad = {"padx": p(18)}
@@ -5563,7 +5583,7 @@ class App:
         """统一按钮：四层级（primary/secondary/text/danger）× 三尺寸（s/m/l）
         × 六状态（默认/悬停/按下/禁用/聚焦/加载），全界面只在这里实现一次。
 
-        尺寸只影响高度档（30/40/46）与内边距，不靠字号撑高；
+        尺寸只影响高度档（24/28/36）与内边距，不靠字号撑高；
         状态只改颜色，不改任何尺寸——所以按钮不会因为悬停、聚焦而跳动。
         """
         bucket = BTN_SIZE_BUCKET.get(size, "sm")
@@ -6938,8 +6958,12 @@ class App:
 
         for w in widgets + [close]:
             w.bind("<Enter>", lambda e: (tint(DOCK if not sel else HAIR),
+                                         # 竖条与窄栏行为一致：悬停时未选中行亮起 HAIR，
+                                         # 选中行保持印泥红——鼠标在哪一行的视觉反馈要同源
+                                         bar.configure(bg=SEAL if sel else HAIR),
                                          close.configure(fg=INK)), add="+")
             w.bind("<Leave>", lambda e: (tint(DOCK if sel else PAPER),
+                                        bar.configure(bg=SEAL if sel else PAPER),
                                         close.configure(fg=FAINT)), add="+")
 
     def _row_wide_resize(self, lbl):
@@ -9511,10 +9535,10 @@ def main():
         sys.exit(0)
 
     if "--ui-geometry" in sys.argv:
-        # 界面几何回归：四套主题各扫一遍所有控件的位置尺寸。机器上没装 Python 也能跑，
+        # 界面几何回归：每套主题各扫一遍所有控件的位置尺寸。机器上没装 Python 也能跑，
         # 这是 REQ-21 要的「在打包 exe 上跑得起来」。
         try:
-            import gw_geomui as GUI_GEO
+            from wengao.infra import gw_geomui as GUI_GEO
         except Exception as exc:
             print("几何模块没带上：%s" % exc)
             sys.exit(2)
@@ -9546,8 +9570,15 @@ def main():
     try:
         from tkinterdnd2 import TkinterDnD
         root = TkinterDnD.Tk()
-    except Exception:
+    except Exception as _dnd_exc:
+        # 质检 Q6：漏装 tkinterdnd2 时界面仍然可用，但「拖文件进列表」会静默失效。
+        # 过去这里一点声音都没有，用户只会觉得「拖不进去，大概不支持吧」。
+        # 现在退回普通 Tk，并把原因写进日志（帮助 → 显示日志能看到），
+        # 打包版里若 tkdnd Tcl 二进制没进包，也是走这条分支。
         root = tk.Tk()
+        _DND_IMPORT_ERROR = "%s: %s" % (type(_dnd_exc).__name__, _dnd_exc)
+    else:
+        _DND_IMPORT_ERROR = ""
 
     # 规则文件：首次运行生成一份可改的，之后有就按它跑
     try:
@@ -9555,6 +9586,17 @@ def main():
     except Exception:
         pass
     R.load()
+
+    # 拖放导入失败要留痕（质检 Q6）：正常走图形界面时写进 UI 日志，
+    # --cli / --dnd-check 之类无界面场景写 stderr，都不影响程序继续跑。
+    if _DND_IMPORT_ERROR:
+        # App 还没建，写不了界面日志：先挂在模块上，App.__init__ 末尾统一补一条
+        global _DND_PENDING_NOTE
+        _DND_PENDING_NOTE = ("拖放组件未加载（%s）；仍可点「添加文件」或粘贴路径加入稿件，"
+                             "拖拽进列表会不响应。修复：pip install tkinterdnd2"
+                             % _DND_IMPORT_ERROR)
+        if "--cli" in sys.argv or "--dnd-check" in sys.argv:
+            sys.stderr.write("[warn] 拖放组件未加载：%s\n" % _DND_IMPORT_ERROR)
 
     # 拖放自检：发布版里 tkdnd 的 Tcl 二进制有没有真的打进去，只能从 exe 里问一句
     if "--dnd-check" in sys.argv:

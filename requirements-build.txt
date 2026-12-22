@@ -1,0 +1,3 @@
+# 文稿台 打包依赖（只有构建 EXE 时才需要）
+# 用法：pip install -r requirements.txt -r requirements-build.txt
+pyinstaller>=6.0
