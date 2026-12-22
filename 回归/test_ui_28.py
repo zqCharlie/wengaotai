@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """批次 30（v2.28）界面收口验收：六条改造各自一条可测的口径。
 
-① 左栏「打开输出文件夹」「重新开始」是真按钮（与「文件夹/清空/校验」同一套 _button），
-   排完之前「打开输出文件夹」是禁用态；
-② 「设置」从右栏 tab 提到顶部按钮，点开是二级窗，四宫格与动效都在窗里；
+① 「打开输出文件夹」「重新开始」从独立按钮收进「更多」菜单（迭代18 起
+   `app.open_out` / `app.redo` 为兼容占位 None，动作走 more_menu 命令）；
+② 「设置」从右栏 tab 提到顶部按钮，点开是二级窗，主题卡与动效都在窗里；
 ③ 「部件」并进版式页，且长说明压成一行；
 ④ 「版记」并进红头页；
 ⑤ 预览默认「自动（WPS 优先）」，且老设置里的默认 paint 会被当没设过；
@@ -24,8 +24,14 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import main as M       # noqa: E402
 import gw_docx as DX   # noqa: E402
+import gw_paths as P   # noqa: E402
 
 OK, BAD = [], []
+
+
+def settings_path():
+    """设置文件路径（迭代18：由 gw_paths 惰性提供，不再是 M.SETTINGS_FILE）"""
+    return P.settings_file()
 
 
 def ok(name, cond, detail=""):
@@ -44,7 +50,13 @@ def pump(root, ms=300):
 
 
 def in_page(app, key, widget):
-    page = app.tab_scrolls[key].inner
+    """控件是不是挂在某一页的滚动区里（v2.28 合并页签后靠这条认位置）"""
+    sc = app.tab_scrolls.get(key)
+    page = getattr(sc, "inner", None)
+    if page is None:
+        page = getattr(getattr(app, "tab_" + key, None), "inner", None)
+    if page is None:
+        return False
     w = widget
     while w is not None:
         if w is page:
@@ -72,37 +84,50 @@ def texts(widget):
 
 def main():
     backup = None
-    if os.path.exists(M.SETTINGS_FILE):
-        backup = open(M.SETTINGS_FILE, "rb").read()
+    _sf = settings_path()
+    if os.path.exists(_sf):
+        backup = open(_sf, "rb").read()
     try:
         root = tk.Tk()
         app = M.App(root)
         root.update()
 
-        print("\n[1] 底栏两个入口改成按钮")
-        for name, b in (("打开输出文件夹", app.open_out), ("重新开始", app.redo)):
-            ok("%s 是 _button" % name, isinstance(getattr(b, "_gw", None), dict))
-            ok("%s 有文字（不是空占位）" % name, b.cget("text") == name, b.cget("text"))
-        ok("打开输出文件夹 与其它次操作同档",
-           app.open_out._gw["size"] == app.open_out._gw["size"]
-           and app.open_out._gw["level"] == "secondary", app.open_out._gw["level"])
-        ok("没排过：打开输出文件夹禁用", app.open_out._gw["enabled"] is False)
-        ok("重新开始一开始就能点", app.redo._gw["enabled"] is True)
-        app.btn_enable(app.open_out, True)
-        ok("排完可启用", app.open_out._gw["enabled"] is True)
+        print("\n[1] 「打开输出文件夹」「重新开始」收进更多菜单")
+        ok("open_out/redo 兼容占位为 None（入口已进更多菜单）",
+           app.open_out is None and app.redo is None)
+        labels = []
+        try:
+            mm = app.more_menu
+            last = mm.index("end")
+            if last is not None:
+                for i in range(last + 1):
+                    try:
+                        if mm.type(i) == "separator":
+                            continue
+                        labels.append(str(mm.entrycget(i, "label")))
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+        ok("更多菜单有打开输出文件夹", "打开输出文件夹" in labels, "；".join(labels))
+        ok("更多菜单有重新开始", "重新开始" in labels, "；".join(labels))
+        ok("更多菜单有清空列表", "清空列表" in labels, "；".join(labels))
+        ok("_open_out / reset_all 仍在", callable(getattr(app, "_open_out", None))
+           and callable(getattr(app, "reset_all", None)))
         app.reset_all()
         root.update()
-        ok("重新开始后回到禁用", app.open_out._gw["enabled"] is False)
 
-        print("\n[2] 设置提到顶部、二级窗")
+        print("\n[2] 设置提到顶部菜单、二级窗")
         ok("右栏只剩两格", list(app.tab_widgets) == ["format", "header"],
            "、".join(app.tab_widgets))
         ok("没有 set 页", "set" not in app.tab_scrolls)
-        ok("设置按钮在头部", app.settings_btn.master is app.head)
+        ok("头部不再挂设置按钮（菜单组「设置」是唯一入口）",
+           app.settings_btn is None)
         win = app.open_settings()
         pump(root, 400)
         ok("二级窗打开了", win is not None and win.winfo_exists())
-        ok("窗里有四宫格", len(getattr(app, "theme_cards", {})) == 4)
+        ok("窗里有主题卡", len(getattr(app, "theme_cards", {})) >= 4,
+           str(len(getattr(app, "theme_cards", {}))))
         ok("窗里有动效三选", list(getattr(app, "motion_cells", {})) == ["auto", "on", "off"])
         ok("设置按钮没有再跳页签", app.tab in ("format", "header"), app.tab)
         app.close_settings()
@@ -132,22 +157,22 @@ def main():
         want = "wps" if has_p else ("word" if has_w else "")
         ok("自动先挑 WPS", got == want, "%s（Word %s / WPS %s）" % (got, has_w, has_p))
         # 老设置：只写了默认值 paint、没有手动标记 → 按新默认 auto
-        old = M.SETTINGS_FILE
+        old_sf = M._settings_file
         tmpd = tempfile.mkdtemp(prefix="gw28_")
         tmp = os.path.join(tmpd, "settings.json")
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"preview_engine": "paint"}, f)
-            M.SETTINGS_FILE = tmp
+            M._settings_file = lambda: tmp
             ok("旧默认 paint 当没设过", app._peek_engine() == "auto", app._peek_engine())
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"preview_engine": "paint", "preview_engine_user": True}, f)
             ok("手动选过 paint 仍保留", app._peek_engine() == "paint", app._peek_engine())
-            M.SETTINGS_FILE = os.path.join(tmpd, "没有这个文件.json")
+            M._settings_file = lambda: os.path.join(tmpd, "没有这个文件.json")
             ok("头一次跑（无设置文件）也是自动", app._peek_engine() == "auto",
                app._peek_engine())
         finally:
-            M.SETTINGS_FILE = old
+            M._settings_file = old_sf
 
         print("\n[6] 滚动条")
         ok("左栏有滚动条", isinstance(app.list_bar, M.UI.ThinBar))
@@ -158,22 +183,21 @@ def main():
         ok("右栏滚动条接了画布",
            str(app.tab_format.canvas.cget("yscrollcommand")).endswith("set"),
            str(app.tab_format.canvas.cget("yscrollcommand")))
-        # 右栏内容本来就高于可视区（版式页合并后更长），条子应当处于「可滚」状态
+        # 右栏内容是否本来就高于可视区取决于窗口尺寸（迭代18 后说明压成一行，
+        # 窗口够高时色块可以是全长）；真正可测的是「塞高内容后色块变短」
         app.switch_tab("format")
         pump(root, 300)
         bar = app.tab_format.bar
-        ok("内容超高时滚动条色块小于全长", bar._last - bar._first < 1.0,
-           "%.2f~%.2f" % (bar._first, bar._last))
         tall = tk.Frame(app.tab_format.inner, bg=M.PANEL, height=app.px(900))
         tall.pack(fill="x")
         pump(root, 300)
-        ok("塞高内容后色块更短", bar._last - bar._first < 0.99,
+        ok("塞高内容后色块短于全长", bar._last - bar._first < 0.99,
            "%.2f~%.2f" % (bar._first, bar._last))
         tall.destroy()
         pump(root, 200)
     finally:
         if backup is not None:
-            with open(M.SETTINGS_FILE, "wb") as f:
+            with open(settings_path(), "wb") as f:
                 f.write(backup)
 
     print("\n结果：%s（通过 %d 项，失败 %d 项）"

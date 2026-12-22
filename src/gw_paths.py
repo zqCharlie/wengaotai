@@ -366,3 +366,39 @@ def cleanup_cache():
         except Exception:
             pass
     return stat
+
+
+def cleanup_crash(min_age_days=7):
+    """启动时清掉过期的空崩溃转储（质检 Q8）。
+
+    只动 `crash/` 下「空文件 + `.fault` 后缀 + mtime 早于 min_age_days 天」的项；
+    非空转储（真有栈/内存摘要）一律保留。返回 {"removed", "errors"}。
+    """
+    import time as _time
+    removed, errors = 0, []
+    d = os.path.join(os.path.abspath(data_root()), "crash")
+    root = os.path.abspath(data_root())
+    try:
+        guarded = (os.path.commonpath([d, root]) == root
+                   and os.path.basename(d) == "crash")
+    except Exception:
+        guarded = False
+    if not guarded or not os.path.isdir(d):
+        return {"removed": 0, "errors": ["跳过可疑路径：%s" % d] if not guarded else []}
+    cutoff = _time.time() - min_age_days * 86400
+    try:
+        names = os.listdir(d)
+    except Exception as ex:
+        return {"removed": 0, "errors": [str(ex)]}
+    for name in names:
+        if not name.endswith(".fault"):
+            continue
+        p = os.path.join(d, name)
+        try:
+            st = os.stat(p)
+            if st.st_size == 0 and st.st_mtime < cutoff:
+                os.remove(p)
+                removed += 1
+        except Exception as ex:
+            errors.append("%s: %s" % (name, ex))
+    return {"removed": removed, "errors": errors}

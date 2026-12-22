@@ -21,6 +21,7 @@ import tkinter as tk
 
 import app_updater
 import gw_paths as P
+import gw_tokens as TOK
 import gw_update_config as CFG
 
 
@@ -164,7 +165,7 @@ class UpdateDialog:
                  anchor="w", justify="left").pack(side="left")
         if mandatory:
             tk.Label(hrow, text=" 强制更新 ", font=app_font(self.app, 10, True),
-                     fg="#ffffff", bg=pal["danger"]).pack(side="left", padx=(p(10), 0))
+                     fg=TOK.PAPER_FIXED, bg=pal["danger"]).pack(side="left", padx=(p(10), 0))
         if desc:
             tk.Label(self.body, text=desc, font=self.app.f_ui_s, fg=pal["text"],
                      bg=paper, anchor="w", justify="left",
@@ -466,6 +467,9 @@ class UpdateManager:
             allow_unsigned=allow_unsigned,
             allow_insecure_http=allow_local,
             allow_local_sources=allow_local,
+            # 迭代18（质检 Q1）：备份只保留最近 N 份、拒绝 elevated 自更新（上游 v1.4.5+/v1.4.6+）
+            backup_keep_count=getattr(CFG, "BACKUP_KEEP_COUNT", 3),
+            allow_elevated_install=getattr(CFG, "ALLOW_ELEVATED_INSTALL", False),
             log=lambda msg: self.log(str(msg), "dim"),
         )
 
@@ -701,10 +705,12 @@ class UpdateManager:
 
     # ------------------------------------------------------------------ 安装
     def _preserve_portable_data(self, staging):
-        """上游替换脚本用 robocopy /E /PURGE 镜像安装目录，安装目录里更新包没有的文件
-        会被清掉。本软件默认把设置/作业历史放在 EXE 旁的 data/，所以替换前先把
-        data 里需要保留的部分（除 cache / temp 这类可重建的缓存）复制进 staging，
-        让它们随替换原样保留；自定义数据目录若在安装目录内也一并保留。
+        """替换前把 data 里需要保留的部分复制进 staging，随替换原样保留。
+
+        上游 win-auto-update v1.4.5 起覆盖命令已去掉 /PURGE（只覆盖同名文件、
+        保留包外文件），本函数退化为兜底；仍保留复制逻辑以防旧版替换脚本。
+        cache 与其他 temp 可重建不复制，但 `temp/排版结果` 里的中间稿
+        （已排未导出）必须带走（迭代18 质检 Q1）。
         返回复制的文件数（失败不抛，绝不因复制数据而卡住更新）。
         """
         copied = 0
@@ -717,8 +723,17 @@ class UpdateManager:
                 dst_root = os.path.join(staging, rel)
                 for dirpath, dirnames, filenames in os.walk(droot):
                     relp = os.path.relpath(dirpath, droot)
+                    norm = relp.replace("\\", "/")
                     top = relp.split(sep)[0] if relp != "." else ""
-                    if top in ("cache", "temp"):
+                    if top == "cache":
+                        dirnames[:] = []
+                        continue
+                    if top == "temp" and not (norm == "temp/排版结果"
+                                              or norm.startswith("temp/排版结果/")):
+                        if norm == "temp":
+                            # temp 下只带走排版结果目录，其余缓存随它去
+                            dirnames[:] = [d for d in list(dirnames) if d == "排版结果"]
+                            continue
                         dirnames[:] = []
                         continue
                     dst_dir = dst_root if relp == "." else os.path.join(dst_root, relp)

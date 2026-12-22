@@ -14,6 +14,12 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import main as M      # noqa: E402
 
+
+def settings_path():
+    """设置文件路径（迭代18：gw_paths 惰性提供，不再是 M.SETTINGS_FILE）"""
+    import gw_paths as P
+    return P.settings_file()
+
 FAILS = []
 
 
@@ -27,13 +33,13 @@ def eq(name, got, want, tol=0):
 
 def main():
     backup = None
-    if os.path.exists(M.SETTINGS_FILE):
-        backup = open(M.SETTINGS_FILE, "rb").read()
+    if os.path.exists(settings_path()):
+        backup = open(settings_path(), "rb").read()
     try:
         return _run()
     finally:
         if backup is not None:
-            with open(M.SETTINGS_FILE, "wb") as f:
+            with open(settings_path(), "wb") as f:
                 f.write(backup)
 
 
@@ -92,9 +98,9 @@ def _run():
     app._btn_activate(fs)
     eq("启用后可点", len(hits), 1)
 
-    # 预览区两个文字入口也是统一按钮
-    for nm, w in (("打开输出", app.open_out), ("重新开始", app.redo)):
-        eq("%s 是统一按钮" % nm, getattr(w, "_gw", None) is not None, True)
+    # 迭代18：输出结果两入口收进「更多」菜单，独立按钮为兼容占位 None
+    eq("open_out/redo 兼容占位为 None",
+       (app.open_out, app.redo) == (None, None), True)
 
     root.destroy()
     print("\n结果：%s" % ("全部通过" if not FAILS else "失败 %d 项：\n  %s" % (len(FAILS), "\n  ".join(FAILS))))

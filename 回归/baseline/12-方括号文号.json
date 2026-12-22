@@ -1,13 +1,12 @@
 {
  "meta": {
-  "built_at": "2026-12-15 18:26:35",
+  "built_at": "2026-12-22 11:18:52",
   "engine": "gw_engine",
   "sample": "12-方括号文号.docx",
   "produced_by": {
    "version": "gw_engine",
-   "date": "2026-12-15",
-   "rule_hash": "6e4a44e72635",
-   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+   "date": "2026-12-22",
+   "rule_hash": "c8289b8d6456"
   }
  },
  "doc": {
@@ -27,7 +26,7 @@
     },
     "grid": {
      "type": "lines",
-     "linePitch": "580",
+     "linePitch": "579",
      "charSpace": null
     }
    }
@@ -82,8 +81,8 @@
     },
     "spacing": {
      "before": "0",
-     "after": "580",
-     "line": "580",
+     "after": "579",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -121,7 +120,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -159,7 +158,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -197,7 +196,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -235,7 +234,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -273,7 +272,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -309,9 +308,9 @@
      "rightChars": "450"
     },
     "spacing": {
-     "before": "580",
+     "before": "579",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -349,7 +348,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,

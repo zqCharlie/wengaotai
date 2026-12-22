@@ -1,13 +1,12 @@
 {
  "meta": {
-  "built_at": "2026-12-15 18:26:35",
+  "built_at": "2026-12-22 11:18:51",
   "engine": "gw_engine",
   "sample": "09-中英数字混排.docx",
   "produced_by": {
    "version": "gw_engine",
-   "date": "2026-12-15",
-   "rule_hash": "6e4a44e72635",
-   "note": "2026-12-15 补写；本次未重渲染，仅补元信息"
+   "date": "2026-12-22",
+   "rule_hash": "c8289b8d6456"
   }
  },
  "doc": {
@@ -27,7 +26,7 @@
     },
     "grid": {
      "type": "lines",
-     "linePitch": "580",
+     "linePitch": "579",
      "charSpace": null
     }
    }
@@ -56,8 +55,8 @@
     },
     "spacing": {
      "before": "0",
-     "after": "580",
-     "line": "580",
+     "after": "579",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -79,9 +78,9 @@
    },
    {
     "i": 1,
-    "text": "市数据局:",
+    "text": "市数据局：",
     "len": 5,
-    "sha": "13cf55c4a2fb",
+    "sha": "e26585d8ffff",
     "style": null,
     "jc": "left",
     "ind": {
@@ -95,7 +94,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -117,9 +116,9 @@
    },
    {
     "i": 2,
-    "text": "2026年共验收项目17个,总投资2.35亿元,平均完成率97.8%。其中AI中",
+    "text": "2026年共验收项目17个，总投资2.35亿元，平均完成率97.8%。其中AI中",
     "len": 68,
-    "sha": "71ceb0a8a4ad",
+    "sha": "c444436d4611",
     "style": null,
     "jc": "both",
     "ind": {
@@ -133,7 +132,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -171,7 +170,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -193,9 +192,9 @@
    },
    {
     "i": 4,
-    "text": "17个项目全部通过验收,3个项目被评为优秀(A级)。",
+    "text": "17个项目全部通过验收，3个项目被评为优秀（A级）。",
     "len": 26,
-    "sha": "45ff2d30b07b",
+    "sha": "47b698fb15d8",
     "style": null,
     "jc": "both",
     "ind": {
@@ -209,7 +208,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -247,7 +246,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -269,9 +268,9 @@
    },
    {
     "i": 6,
-    "text": "部分系统与OA、ERP对接不畅,数据口径不一致。",
+    "text": "部分系统与OA、ERP对接不畅，数据口径不一致。",
     "len": 24,
-    "sha": "954e5de4377a",
+    "sha": "00d85f007ca8",
     "style": null,
     "jc": "both",
     "ind": {
@@ -285,7 +284,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -321,9 +320,9 @@
      "rightChars": "450"
     },
     "spacing": {
-     "before": "580",
+     "before": "579",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,
@@ -361,7 +360,7 @@
     "spacing": {
      "before": "0",
      "after": "0",
-     "line": "580",
+     "line": "579",
      "rule": "exact"
     },
     "runs": 1,

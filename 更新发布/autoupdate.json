@@ -1,21 +1,21 @@
 {
   "schema_version": 1,
-  "template_version": "1.4.4",
+  "template_version": "1.4.7",
   "app": {
     "name": "WengaoTai",
     "exe": "文稿台.exe",
-    "version": "4.1.8",
+    "version": "4.1.9",
     "platform": "win64"
   },
   "paths": {
-    "dist": "../../dist_v4.1.8/文稿台.exe",
+    "dist": "../../dist_v4.1.9/文稿台.exe",
     "out": "release",
     "sign_key": "keys/update_private.key",
     "manifest_name": "latest.json",
     "client_config": "../src/gw_update_config.py"
   },
   "release": {
-    "notes": "排版中间稿改存到数据目录 temp，源文件目录不再产生临时文件\n批次清单统一放到数据目录 jobs，源文件旁不再出现 jsonl\n点击「导出」默认定位回源文件目录，同名 PDF 一并带走"
+    "notes": "校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）\n设置→导出页去掉说明文字与留白，四个按钮统一样式\n质检整改：更新器升级（更新不再误删同目录文件）、版本标签对齐、更新拦截修复、回归入口可跑绿、表格居中修复、依赖补全"
   },
   "sources": [
     {

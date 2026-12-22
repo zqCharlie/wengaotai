@@ -50,7 +50,7 @@ from gw_docx import (  # noqa: F401  写入层搬出去了，这里保持原名�
     strip_existing_header, _side_border, _bottom_border, _em_width,
     build_header, build_tail, build_seal, pin_tail_frame, word_available, wps_available,
     apply_style, has_graphic, has_break_or_sect, GRAPHIC_TAGS, split_runs_at,
-    office_engine, EngineError, fix_wenhao_brackets, add_gutter,
+    office_engine, EngineError, fix_wenhao_brackets, fix_halfwidth_punct, add_gutter,
     ERR_HINTS, MM2PT, RED_HEXES,
     _office_app, _word_app, _save_as, _com_reason,
     convert_to_docx, export_pdf, export_pdf_checked, pin_tail, check_dir, dir_writable,
@@ -344,6 +344,15 @@ def format_docx(src, dst, cfg, fonts=None, log=print, overrides=None, should_sto
     keep_red = not header_on
     ov = overrides or {}
     fix_wenhao_brackets(paras, cfg, log)
+    # 迭代18：校验会报的中文半角标点在排版输出前直接转全角（含主送机关冒号）
+    fix_halfwidth_punct(paras, log)
+    try:
+        for tb in doc.tables:
+            for row in tb.rows:
+                for cell in row.cells:
+                    fix_halfwidth_punct(cell.paragraphs, log)
+    except Exception:
+        pass
 
     ctx = build_context(paras, red_idx, cfg)
     # 署名与日期的右空要看两个字串长短（盖章件署名以日期居中；不盖章件日期右移 2 字），

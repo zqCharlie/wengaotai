@@ -4,7 +4,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 # tkinterdnd2 自带 tkdnd 的 Tcl 二进制（win-x64 的 .dll 与 .tcl）。
 # 只 import 不 datas 的话，源码里能拖、exe 里一拖就 ModuleNotFound/TclError。
-dnd_datas = collect_data_files('tkinterdnd2')
+# 质检 Q8：tkdnd 各平台二进制都进包会白白多几 MB，只收 win 平台。
+dnd_datas = [p for p in collect_data_files('tkinterdnd2')
+             if 'win' in p[0].replace('\\', '/').lower()
+             or p[0].replace('\\', '/').lower().endswith(('.tcl', '.tm'))]
 dnd_hidden = collect_submodules('tkinterdnd2')
 
 a = Analysis(

@@ -49,7 +49,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.8"
+VERSION = "4.1.9"
 
 import gw_tokens as T
 
@@ -1502,6 +1502,11 @@ class App:
         self._poll()
         self._maybe_show_manual()
         self._init_updates()
+        # 质检 Q8：空的过期崩溃转储不值得占盘，启动时静默清掉（非空的留着）
+        try:
+            P.cleanup_crash(min_age_days=7)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------------- 基建
     def _peek_theme(self):
@@ -2081,7 +2086,7 @@ class App:
         if sel is None or sel < 0:
             sel = None
             for i, f in enumerate(self.files):
-                if f.get("out_path") or f.get("out"):
+                if f.get("out"):
                     sel = i
                     break
         if sel is None:
@@ -2575,7 +2580,10 @@ class App:
             pass
 
     def _refresh_preview_hint(self):
-        """选择器下面那句小字：只在确实要提醒时说一句（自绘时字形是近似的）"""
+        """选择器下面那句小字：只在确实要提醒时说一句（自绘时字形是近似的）。
+
+        迭代18：没提示就不占行——空标签挂在「预览用」下方纯属留白，已去掉。
+        """
         lbl = getattr(self, "preview_hint", None)
         if lbl is None:
             return
@@ -2583,6 +2591,10 @@ class App:
         text = (why or "内置渲染，字形略有出入") if how == "paint" else ""
         try:
             lbl.configure(text=text, fg=FAINT)
+            if text:
+                lbl.pack(fill="x", pady=(self.px(7), 0), padx=self.sp("s4"))
+            else:
+                lbl.pack_forget()
         except Exception:
             pass
 
@@ -3096,10 +3108,6 @@ class App:
             self.editor_box.set(self.editor_choices[0][0])
             self.editor_box.pack(side="left")
 
-        tk.Label(parent, text="排版中间稿存数据目录 temp，不写源文件目录；「导出」默认回源文件目录。",
-                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w", justify="left",
-                 wraplength=self.px(486)).pack(fill="x", pady=(self.px(9), 0), **pad)
-
         self._section(parent, "预览")
         row, cell = self._label_row(parent, "预览用")
         row.pack(fill="x", **pad)
@@ -3134,7 +3142,6 @@ class App:
         self.preview_hint = tk.Label(parent, text="", font=self.f_ui_xs,
                                      fg=FAINT, bg=PANEL, anchor="w", justify="left",
                                      wraplength=self.px(386))
-        self.preview_hint.pack(fill="x", pady=(self.px(7), 0), **pad)
         self._refresh_preview_hint()
 
         # 存储：数据目录可改可迁移。默认在 EXE 旁 data/，按类型分文件夹，
@@ -3149,24 +3156,21 @@ class App:
         self.storage_lbl.pack(fill="x")
         # 迭代8：占用可见 + 一键清理。只清 cache/temp 里的预览与非最终版中间文件，
         # 设置、排版历史、日志都留着（见 P.cleanup_cache）。
-        self.cache_lbl = tk.Label(sbox, text="", font=self.f_ui_xs, fg=FAINT,
-                                  bg=PANEL, anchor="w", justify="left",
-                                  wraplength=p(360))
-        self.cache_lbl.pack(fill="x", pady=(p(3), 0))
-        self._refresh_cache_lbl()
+        # 迭代18：缓存占用长文案已去掉（质检：文字与留白过多），只留下面的清理按钮。
         srow = tk.Frame(parent, bg=PANEL)
         srow.pack(fill="x", padx=p(18), pady=(0, p(4)))
+        # 迭代18：四个按钮样式统一（同一层级 secondary、同一尺寸 s），不再一个红底两个红字
         self._button(srow, "一键清理缓存", self._clean_cache_manual,
-                     level="primary", size="s").pack(side="left")
+                     level="secondary", size="s").pack(side="left")
         self._button(srow, "更改数据目录", self._change_data_root,
                      level="secondary", size="s").pack(side="left", padx=(p(8), 0))
         # 四个按钮塞一行会把后两个挤出窗右缘（迭代8 截图实测），分两行放
         srow2 = tk.Frame(parent, bg=PANEL)
         srow2.pack(fill="x", padx=p(18), pady=(0, p(16)))
         self._button(srow2, "迁移历史数据", self._migrate_data,
-                     level="text", size="s").pack(side="left")
+                     level="secondary", size="s").pack(side="left")
         self._button(srow2, "恢复默认位置", self._reset_data_root,
-                     level="text", size="s").pack(side="left", padx=(p(8), 0))
+                     level="secondary", size="s").pack(side="left", padx=(p(8), 0))
 
     def _label_row(self, parent, text):
         """「标签 + 控件」一行：标签列定宽（按实测字宽）、控件左接同一起线。
@@ -3962,11 +3966,15 @@ class App:
             self._log("检查更新失败：%s" % ex, "err")
 
     def _update_guard(self):
-        """替换前检查：有正在跑的任务或还没导出的稿子时，拦一下并提示。"""
+        """替换前检查：有正在跑的任务或还没导出的稿子时，拦一下并提示。
+
+        迭代18（质检 Q3）：判定「已排版但未导出」——`out` 是排版中间稿路径，
+        导出成功才写 `exported_path`；以前误判 `out_path or out`，排过版就算过。
+        """
         if getattr(self, "running", False):
             return False, "当前正在排版或校验，请等这次任务结束后再更新。"
         pending = [f for f in getattr(self, "files", [])
-                   if not (f.get("out_path") or f.get("out"))]
+                   if f.get("out") and not f.get("exported_path")]
         if pending:
             return False, ("列表里还有 %d 份稿件没有导出。更新会重启程序并清空当前列表，\n"
                            "请先把它们导出（或清空列表）后再更新。" % len(pending))
@@ -4019,7 +4027,7 @@ class App:
                      ("规则", "当前排版规则与字距参数"),
                      ("批次", "最近的排版任务记录"),
                      ("日志", "运行日志与报错信息"),
-                     ("稿件", "当前稿件属性摘要（不含正文）"),
+                     ("稿件", "属性摘要与首段前 40 字（不含全文正文）"),
                      ("不外传", "只保存到你选的位置，程序不会上传数据")):
             row = tk.Frame(parent, bg=PANEL)
             row.pack(fill="x", pady=(0, p(6)), **pad)
@@ -4055,7 +4063,7 @@ class App:
                      ("联网", "仅检查更新、装字体时联网"),
                      ("稿件", "只在本机处理，不上传、不外发"),
                      ("更新", "由管理员统一配置，帮助菜单可检查"),
-                     ("诊断", "设置 → 诊断 导出，不含正文内容")):
+                     ("诊断", "设置 → 诊断 导出；仅摘要与首段前 40 字")):
             row = tk.Frame(parent, bg=PANEL)
             row.pack(fill="x", pady=(0, p(6)), **pad)
             tk.Label(row, text=k, font=self.f_ui_xs, fg=FAINT, bg=PANEL, width=10,
@@ -4218,16 +4226,8 @@ class App:
 
     # ---------------------------------------------------------------- 缓存清理（迭代8）
     def _refresh_cache_lbl(self):
-        """设置页「存储」区那行占用说明，清理前后都要刷新。"""
-        lbl = getattr(self, "cache_lbl", None)
-        if lbl is None:
-            return
-        try:
-            size, count = P.cache_usage()
-            lbl.configure(text="缓存占用 %s（%d 个文件）：预览、排版中间稿、改判试排稿与转换中间文件"
-                               % (P._fmt_size(size), count))
-        except Exception:
-            pass
+        """迭代18：缓存占用文案已去掉，保留调用点以免清理链路断裂。"""
+        return
 
     def _purge_transient(self, notify=False):
         """清掉预览与非最终版中间产物，只碰 cache/ 与 temp/。
@@ -4674,6 +4674,8 @@ class App:
             self._notify("导出失败：%s" % ex, "err")
             return False
         self.wiz.exported[cur] = path
+        # 迭代18（质检 Q3）：文件条目上也记一份导出路径，供更新前「未导出拦截」判断
+        f["exported_path"] = path
         self._log("已导出：%s%s" % (path, "（含同名 PDF）" if pdf_dst else ""), "ok")
         self._notify("已导出 %s" % os.path.basename(path), "ok")
         # 导出成功 = 这一批做完了：进第 4 步「完成」，节点条上的终点亮起来
@@ -7296,7 +7298,9 @@ class App:
                 elif kind == "done":
                     i, txt, color, out, err = msg[1], msg[2], msg[3], msg[4], msg[5]
                     if i < len(self.files):
-                        self.files[i].update(status=txt, color=color, out=out, err=err)
+                        # 重新排版会作废旧导出状态（迭代18：exported_path 只认最后一次导出）
+                        self.files[i].update(status=txt, color=color, out=out, err=err,
+                                             exported_path="")
                         self._refresh_rows()
                 elif kind == "check":
                     i, rep = msg[1], msg[2]

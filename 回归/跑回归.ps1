@@ -1,4 +1,4 @@
-# 回归全套：文档排版 + 界面几何 + 几何校验 + 文字口径 + 文种。任一项有差异时退出码 1。
+# 回归全套：文档排版 + 界面几何 + 几何校验 + 文字口径 + 文种 + 硬编码闸门。任一项有差异时退出码 1。
 $ErrorActionPreference = "Continue"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here
@@ -84,6 +84,12 @@ if ($LASTEXITCODE -ne 0) { $bad = 1 }
 Write-Host ""
 Write-Host "================ 13/13 批次32 空列表/设置三页/头部同款字（v2.30） ================" -ForegroundColor Cyan
 & $py "test_ui_32.py"
+if ($LASTEXITCODE -ne 0) { $bad = 1 }
+
+Write-Host ""
+Write-Host "================ 14/14 界面硬编码闸门（style_lint） ================" -ForegroundColor Cyan
+# 放行标准：命中数 ≤ style_lint_baseline.json（只许降不许升）；清完后改跑 --strict
+& $py "style_lint.py"
 if ($LASTEXITCODE -ne 0) { $bad = 1 }
 
 Write-Host ""

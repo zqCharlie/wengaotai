@@ -12,12 +12,13 @@
     GONGWEN_UPDATE_AUTO=0         临时关闭自动检查
     GW_DISABLE_UPDATE=1           不启动更新管理器
 - `TRUSTED_KEYS`：Ed25519 manifest 验签公钥（key_id → 64 位十六进制公钥）。
-  对应私钥在 `source_v3.7.2/更新发布/keys/update_private.key`，只用于发布签名，
-  不会打进 EXE，也不进公开仓库；请离线保管，泄露后轮换密钥。
+  对应私钥在 `更新发布/keys/update_private.key`（仓库根相对路径；工作区里即
+  `source_v3.7.2/更新发布/keys/`），只用于发布签名，不会打进 EXE，也不进公开仓库；
+  请离线保管，泄露后轮换密钥。
 """
 APP_NAME = "WengaoTai"          # 仅字母数字与 ._-，用作更新工作目录与清单校验
 EXE_NAME = "文稿台.exe"
-APP_VERSION = "4.1.8"
+APP_VERSION = "4.1.9"
 STATE_CHANNEL = "stable"
 
 # 是否在启动后自动检查并定时检查（False 时只能从帮助菜单手动检查）
@@ -26,6 +27,11 @@ AUTO_UPDATE = True
 CHECK_INTERVAL_HOURS = 24
 # 允许 http / UNC / 本地路径更新源（公网源请保持 False，必须 https）
 ALLOW_LOCAL_SOURCES = False
+# 更新成功后备份保留份数（1–50，只轮转清理更旧备份；上游 win-auto-update ≥ v1.4.5）
+BACKUP_KEEP_COUNT = 3
+# 是否允许以管理员/elevated 进程执行自更新（默认拒绝，防本地提权/脚本劫持；
+# 以管理员运行文稿台时请手动下载更新包覆盖，见发布说明）
+ALLOW_ELEVATED_INSTALL = False
 
 # 更新清单地址：Gitee 主源 + GitHub 镜像源（按顺序探测，单源失败自动回退另一源）
 MANIFEST_URLS = [

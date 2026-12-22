@@ -17,6 +17,7 @@ import tempfile
 
 from docx.shared import Mm, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
@@ -1266,6 +1267,119 @@ def fix_wenhao_brackets(paras, cfg, log=print):
     return n
 
 
+# 半角 → 全角标点对照（与 gw_check 的「半角」判据一一对应：校验报什么就转什么）
+_HALF2FULL = {",": "，", ";": "；", ":": "：", "!": "！", "?": "？"}
+
+
+def _is_cn_char(c):
+    return bool(c) and "一" <= c <= "龥"
+
+
+def _convert_halfwidth(t):
+    """把中文语境里的半角标点换成全角（对应 gw_check 的三条半角判据）：
+
+    1. 中文后紧跟的半角 , ; : ! ? 与 .（. 后是数字时不转，保住 1.5、3.14）
+    2. 中文旁的半角括号 ( )（含中间隔一个空格；配对括号只要一侧触发就整对转，
+       避免出现「WPS(word）」这类半全角混搭）
+    3. 中文旁的半角引号 " '（按段落内出现顺序交替成 “ ” ‘ ’）
+    另外整段以半角冒号收尾的（主送机关写法），末尾冒号转成「：」。
+    """
+    n = len(t)
+    marks = set()          # 要转成全角的下标
+    # 括号：先标出「按判据该转」的位置，再把配对的另一半一起标上
+    pair = {}
+    stack = []
+    for i, ch in enumerate(t):
+        if ch == "(":
+            stack.append(i)
+        elif ch == ")" and stack:
+            j = stack.pop()
+            pair[j] = i
+            pair[i] = j
+    for i, ch in enumerate(t):
+        prev = t[i - 1] if i > 0 else ""
+        nxt = t[i + 1] if i + 1 < n else ""
+        if ch == "(" and (_is_cn_char(prev) or (prev in " 　" and i >= 2 and _is_cn_char(t[i - 2]))):
+            marks.add(i)
+        elif ch == ")" and (_is_cn_char(nxt) or (nxt in " 　" and i + 2 < n and _is_cn_char(t[i + 2]))):
+            marks.add(i)
+    for i in list(marks):
+        j = pair.get(i)
+        if j is not None:
+            marks.add(j)
+
+    out = []
+    dbl_open = True
+    sgl_open = True
+    for i, ch in enumerate(t):
+        prev = t[i - 1] if i > 0 else ""
+        nxt = t[i + 1] if i + 1 < n else ""
+        if i in marks:
+            out.append("（" if ch == "(" else "）")
+            continue
+        if ch in _HALF2FULL and _is_cn_char(prev):
+            out.append(_HALF2FULL[ch])
+            continue
+        if ch == "." and _is_cn_char(prev) and not nxt.isdigit():
+            out.append("。")
+            continue
+        if ch == '"' and (_is_cn_char(prev) or _is_cn_char(nxt)):
+            out.append("“" if dbl_open else "”")
+            dbl_open = not dbl_open
+            continue
+        if ch == "'" and (_is_cn_char(prev) or _is_cn_char(nxt)):
+            out.append("‘" if sgl_open else "’")
+            sgl_open = not sgl_open
+            continue
+        out.append(ch)
+    s = "".join(out)
+    # 整段半角冒号收尾（主送机关）：末尾冒号改全角
+    if s.rstrip().endswith(":"):
+        k = len(s.rstrip()) - 1
+        s = s[:k] + "：" + s[k + 1:]
+    return s
+
+
+def fix_halfwidth_punct(paras, log=print):
+    """中文半角标点自动转全角（迭代18）：排版输出前把校验会报的半角问题直接改掉。
+
+    只动文字字符、不动 run 拆分与字体样式；转换结果按原 run 长度回填。
+    """
+    n_para = 0
+
+    def fix_para(p):
+        nonlocal n_para
+        t = p.text
+        if not t or not any(_is_cn_char(c) for c in t):
+            return
+        nt = _convert_halfwidth(t)
+        if nt == t:
+            return
+        # p.text 是各 run 文本拼接：按原 run 长度切回，保留每个 run 的字体样式
+        joined = "".join(r.text for r in p.runs)
+        if joined == t:
+            idx = 0
+            for r in p.runs:
+                s = r.text
+                if not s:
+                    continue
+                new = nt[idx:idx + len(s)]
+                if new != s:
+                    r.text = new
+                idx += len(s)
+        else:                      # 带域代码等的段落拼接不一致：整体写进首个 run
+            p.runs[0].text = nt
+            for r in p.runs[1:]:
+                r.text = ""
+        n_para += 1
+
+    for p in paras:
+        fix_para(p)
+    if n_para:
+        log("  中文半角标点转全角（%d 段）" % n_para)
+    return n_para
+
+
 def add_gutter(doc, cfg, log=print):
     """装订线：版心左侧一条竖线，贯穿版心上下，每页都有。
 
@@ -1661,10 +1775,7 @@ def style_tables(doc, cfg, fonts):
     def walk(tables):
         for tb in tables:
             head = _table_has_header(tb)
-            try:
-                tb.alignment = WD_TABLE_ALIGNMENT.CENTER
-            except Exception:
-                pass
+            tb.alignment = WD_TABLE_ALIGNMENT.CENTER
             _fit_table_width(tb)
             set_header_row(tb)
             for ri, row in enumerate(tb.rows):

@@ -1,4 +1,4 @@
-"""Windows exe 自动在线更新模块（纯标准库，无服务器方案）· v1.4.3。
+"""Windows exe 自动在线更新模块（纯标准库，无服务器方案）· v1.4.7。
 
 流程：检查 -> 验签 -> 下载 -> SHA256 校验 -> 解压 -> 退出 -> 批处理脚本
 （备份 -> 覆盖 -> 失败回滚 -> 写结果）-> 重新启动。无需后端服务。
@@ -58,7 +58,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-__version__ = "1.4.4"
+__version__ = "1.4.7"
 
 __all__ = [
     "VERSION_RE",
@@ -112,6 +112,40 @@ except Exception:  # pragma: no cover - 未安装时走纯 Python
 _MAX_MANIFEST_BYTES = 1024 * 1024  # 1 MiB
 _DEFAULT_MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 _DEFAULT_MAX_EXTRACT_ENTRIES = 20000
+
+
+def _is_process_elevated() -> bool:
+    """当前进程是否以管理员/elevated 令牌运行（仅 Windows 有实际判断）。"""
+    if not _IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _windows_system_root() -> Path:
+    return Path(os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows")
+
+
+def _system_cmd_exe() -> str:
+    """始终使用绝对路径的系统 cmd.exe，避免 cwd 中的同名程序被优先执行。"""
+    return str(_windows_system_root() / "System32" / "cmd.exe")
+
+
+def _system32_dir() -> Path:
+    return _windows_system_root() / "System32"
+
+
+def _apply_cmdline(bat: Path | str) -> str:
+    """构造传给 cmd.exe 的命令行（字符串，不走 list2cmdline）。
+
+    用 /s + 双层引号：cmd 剥掉最外层引号后仍保留批处理路径两侧的引号，
+    路径里的空格、&、() 等元字符不会被拆成额外命令；若传 list，list2cmdline 的
+    \\" 转义不被 cmd.exe 识别，路径含 & 时会被截断。
+    """
+    return f'"{_system_cmd_exe()}" /d /s /c ""{bat}""'
 
 
 class UpdateError(RuntimeError):
@@ -312,10 +346,21 @@ def ed25519_sign(seed: bytes, message: bytes) -> bytes:
     return R + S.to_bytes(32, "little")
 
 
+def _ed_public_key_is_small_order(public_key: bytes) -> bool:
+    """拒绝恒等点/阶 2/4/8 等低阶公钥，避免异常公钥导致非预期验签。"""
+    try:
+        point = _ed_decode(public_key)
+        return _ed_encode(_ed_scalar_mult(point, 8)) == _ed_encode((0, 1))
+    except Exception:
+        return True
+
+
 def ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
     """校验 Ed25519 签名；任何格式错误/校验失败都返回 False。"""
     try:
         if len(public_key) != 32 or len(signature) != 64:
+            return False
+        if _ed_public_key_is_small_order(public_key):
             return False
         if _crypto_ed25519 is not None:
             try:
@@ -388,10 +433,10 @@ if exist "%BACKUP%" goto backup_failed
 robocopy "%APPDIR%" "%BACKUP%" /E /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /LOG+:"%LOG%"
 if errorlevel 8 goto backup_failed
 
-rem ---- 3) copy staging over app dir (retry up to 10 rounds) ----
+rem ---- 3) merge staging into app dir without /PURGE (preserve files not in package) ----
 set "N=0"
 :copy
-robocopy "%STAGING%" "%APPDIR%" /E /PURGE /IS /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /LOG+:"%LOG%"
+robocopy "%STAGING%" "%APPDIR%" /E /IS /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /LOG+:"%LOG%"
 set "RC=%ERRORLEVEL%"
 if %RC% LSS 8 if exist "%APPDIR%\%EXENAME%" goto ok
 set /a N+=1
@@ -421,7 +466,7 @@ set "SHOWLOG="
 goto write_result
 
 :rollback
-rem ---- 4) copy failed: roll back from backup, never start the new exe ----
+rem ---- 4) copy failed: restore exact pre-update state from backup (purge partial new files) ----
 robocopy "%BACKUP%" "%APPDIR%" /E /PURGE /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /LOG+:"%LOG%"
 set "RRC=%ERRORLEVEL%"
 set "SHOWBACKUP=1"
@@ -440,9 +485,10 @@ if defined SHOWBACKUP >> "%RESULT%" echo backup="%BACKUP%"
 if defined SHOWLOG >> "%RESULT%" echo log="%LOG%"
 >> "%RESULT%" echo time=%DATE% %TIME%
 rem rollback_failed 时安装目录状态未知，禁止自动启动 exe；ok/backup_failed/rolled_back 才按 AUTOSTART 启动旧版或新版
-if /i "%STATUS%"=="ok" if /i "%AUTOSTART%"=="1" start "" "%APPDIR%\%EXENAME%"
-if /i "%STATUS%"=="backup_failed" if /i "%AUTOSTART%"=="1" start "" "%APPDIR%\%EXENAME%"
-if /i "%STATUS%"=="rolled_back" if /i "%AUTOSTART%"=="1" start "" "%APPDIR%\%EXENAME%"
+rem /D "%APPDIR%"：cmd 本身在 System32 启动，重启的 exe 需要恢复以安装目录为工作目录
+if /i "%STATUS%"=="ok" if /i "%AUTOSTART%"=="1" start "" /D "%APPDIR%" "%APPDIR%\%EXENAME%"
+if /i "%STATUS%"=="backup_failed" if /i "%AUTOSTART%"=="1" start "" /D "%APPDIR%" "%APPDIR%\%EXENAME%"
+if /i "%STATUS%"=="rolled_back" if /i "%AUTOSTART%"=="1" start "" /D "%APPDIR%" "%APPDIR%\%EXENAME%"
 goto end
 
 :end
@@ -454,35 +500,6 @@ del "%APPLOCK%" >nul 2>&1
 def _bat_escape(value: str) -> str:
     """批处理里 % 会被当成变量展开，路径中的 % 需要写成 %%。"""
     return str(value).replace("%", "%%")
-
-
-_PYI_ENV_PREFIXES = ("_PYI_", "PYI_", "PYINSTALLER_", "_MEIPASS")
-
-
-def _hidden_startupinfo():
-    """创建一个不显示控制台的 STARTUPINFO（wShowWindow=SW_HIDE）。
-
-    只配合 CREATE_NO_WINDOW 使用；不要同时加 DETACHED_PROCESS——两者同时设置时
-    cmd.exe 派生的 robocopy / ping 等子进程会创建并显示可见的命令行窗口。
-    """
-    si = subprocess.STARTUPINFO()
-    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
-    si.wShowWindow = 0  # SW_HIDE
-    return si
-
-
-def _clean_child_env(environ=None) -> dict:
-    """给替换脚本一个干净的进程环境：去掉 PyInstaller 启动器注入的内部变量。
-
-    单文件 EXE 运行时启动器会在环境里留下 `_PYI_APPLICATION_HOME_DIR`、
-    `_PYI_ARCHIVE_FILE`、`_PYI_PARENT_PROCESS_LEVEL` 等变量；旧进程退出后
-    这些变量仍会被 bat 里的 `start` 继承给新版本 EXE，新 EXE 的启动器会拿
-    **旧进程的** 临时解包目录做校验/复用（目录已被清理或 PID 对不上），
-    直接弹出 `Error` 对话框退不进去。替换脚本及它拉起的新版本必须是干净环境。
-    """
-    src = os.environ if environ is None else environ
-    return {k: v for k, v in src.items()
-            if not any(str(k).upper().startswith(pfx) for pfx in _PYI_ENV_PREFIXES)}
 
 
 def render_apply_bat(
@@ -525,13 +542,43 @@ def render_apply_bat(
     return text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
-def _write_bat(path: Path, text: str) -> None:
-    """按系统 ANSI 代码页写 .bat（中文系统=GBK）；写不了时退回 UTF-8 + chcp 65001。
+# ---- 文稿台本地适配 1/3：隐藏黑框 + 干净的子进程环境（上游 v1.4.7 不含，必须保留）----
+_PYI_ENV_PREFIXES = ("_PYI_", "PYI_", "PYINSTALLER_", "_MEIPASS")
 
-    注（文稿台适配）：不能直接用 locale.getpreferredencoding()——若进程带
+
+def _hidden_startupinfo():
+    """创建一个不显示控制台的 STARTUPINFO（wShowWindow=SW_HIDE）。
+
+    只配合 CREATE_NO_WINDOW 使用；不要同时加 DETACHED_PROCESS——两者同时设置时
+    cmd.exe 派生的 robocopy / ping 等子进程会创建并显示可见的命令行窗口。
+    """
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+    si.wShowWindow = 0  # SW_HIDE
+    return si
+
+
+def _clean_child_env(environ=None) -> dict:
+    """给替换脚本一个干净的进程环境：去掉 PyInstaller 启动器注入的内部变量。
+
+    单文件 EXE 运行时启动器会在环境里留下 `_PYI_APPLICATION_HOME_DIR`、
+    `_PYI_ARCHIVE_FILE`、`_PYI_PARENT_PROCESS_LEVEL` 等变量；旧进程退出后
+    这些变量仍会被 bat 里的 `start` 继承给新版本 EXE，新 EXE 的启动器会拿
+    **旧进程的** 临时解包目录做校验/复用（目录已被清理或 PID 对不上），
+    直接弹出 `Error` 对话框退不进去。替换脚本及它拉起的新版本必须是干净环境。
+    """
+    src = os.environ if environ is None else environ
+    return {k: v for k, v in src.items()
+            if not any(str(k).upper().startswith(pfx) for pfx in _PYI_ENV_PREFIXES)}
+
+
+def _write_bat(path: Path, text: str) -> None:
+    """按系统 ANSI 代码页写 .bat（中文系统=GBK）；UTF-8 编码时在首行后补 chcp 65001。
+
+    注（文稿台适配 3/3）：不能直接用 locale.getpreferredencoding()——若进程带
     PYTHONUTF8=1 运行，它返回 utf-8，而 cmd.exe 仍按系统 ANSI 代码页解析批处理，
     中文 exe 名会变成乱码导致 if exist 判定失败并触发回滚。Windows 上优先用
-    GetACP() 得到的系统 ANSI 代码页。
+    GetACP() 得到的系统 ANSI 代码页；取不到时退回上游 v1.4.7 的 locale 逻辑。
     """
     enc = None
     if os.name == "nt":
@@ -547,6 +594,10 @@ def _write_bat(path: Path, text: str) -> None:
     try:
         data = text.encode(enc)
     except (UnicodeEncodeError, LookupError):
+        enc = "utf-8"
+    # Python UTF-8 模式或 UTF-8 系统区域下首选编码就是 UTF-8；cmd 默认仍按 OEM 代码页解析，
+    # 不切到 65001 会把中文等非 ASCII 路径读成乱码，必须在 @echo off 后显式 chcp。
+    if enc.lower().replace("_", "-") in ("utf-8", "utf8") and "chcp 65001" not in text:
         text = text.replace("@echo off\r\n", "@echo off\r\nchcp 65001 >nul\r\n", 1)
         data = text.encode("utf-8")
     path.write_bytes(data)
@@ -560,6 +611,8 @@ def _redact(url: str) -> str:
         return "<invalid-url>"
     if sp.scheme.lower() in ("http", "https"):
         host = sp.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"  # IPv6 字面量必须保留方括号
         if sp.port:
             host += f":{sp.port}"
         return urllib.parse.urlunsplit((sp.scheme, host, sp.path, "", ""))
@@ -772,6 +825,8 @@ class AutoUpdater:
         max_extract_size: int = _DEFAULT_MAX_EXTRACT_BYTES,
         max_extract_entries: int = _DEFAULT_MAX_EXTRACT_ENTRIES,
         exe_verifier: Callable[[Path], None] | None = None,
+        backup_keep_count: int = 3,
+        allow_elevated_install: bool = False,
     ) -> None:
         self.app_name = str(app_name)
         if not _APP_RE.match(self.app_name):
@@ -806,6 +861,16 @@ class AutoUpdater:
         self.check_budget = check_budget
         self.failure_backoff = max(0, int(failure_backoff))
         self.allow_rollback = bool(allow_rollback)
+        if isinstance(backup_keep_count, bool):
+            raise ValueError("backup_keep_count 必须为 1..50 的整数")
+        try:
+            keep = int(backup_keep_count)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("backup_keep_count 必须为 1..50 的整数") from exc
+        if keep < 1 or keep > 50:
+            raise ValueError("backup_keep_count 必须为 1..50 的整数")
+        self.backup_keep_count = keep
+        self.allow_elevated_install = bool(allow_elevated_install)
         self.max_manifest_size = max_manifest_size
         self.max_download_size = max(0, int(max_download_size or 0)) or _DEFAULT_MAX_EXTRACT_BYTES
         self.max_extract_size = max_extract_size
@@ -824,6 +889,8 @@ class AutoUpdater:
             pub = bytes.fromhex(v)
             if public_key_id(pub) != k:
                 raise ValueError(f"trusted_keys key_id 与公钥不匹配: key_id={k}, 实际={public_key_id(pub)}")
+            if _ed_public_key_is_small_order(pub):
+                raise ValueError(f"trusted_keys 公钥无效或属于低阶小群: {k}")
             self.trusted_keys[k] = v
         self.allow_unsigned = bool(allow_unsigned)
         if not self.trusted_keys and not self.allow_unsigned:
@@ -1550,6 +1617,82 @@ class AutoUpdater:
             return result
 
     # ------------------------------------------------------------------ 安装
+    def _protected_backup_paths(self) -> list[Path]:
+        """返回必须保留的备份路径：install_halt 记录与未消费 update_result.txt 引用的备份。"""
+        protected: list[Path] = []
+        state = self._load_state()
+        halt = state.get("install_halt")
+        if isinstance(halt, dict):
+            res = halt.get("result")
+            if isinstance(res, dict) and res.get("backup"):
+                protected.append(Path(str(res["backup"])))
+        try:
+            for line in self.result_file.read_text("utf-8", errors="replace").splitlines():
+                if line.startswith("backup="):
+                    val = line.split("=", 1)[1].strip()
+                    if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+                        val = val[1:-1]
+                    if val:
+                        protected.append(Path(val))
+                    break
+        except OSError:
+            pass
+        return protected
+
+    def _iter_backup_dirs(self) -> list[Path]:
+        """列出 backup 根下受管备份目录（不跟随符号链接），按新到旧排序。"""
+        if not self.backup_dir.is_dir():
+            return []
+        found: list[tuple[int, str, Path]] = []
+        try:
+            for p in self.backup_dir.iterdir():
+                try:
+                    if p.is_symlink() or not p.is_dir():
+                        continue
+                    found.append((p.stat().st_mtime_ns, p.name, p))
+                except OSError:
+                    continue
+        except OSError:
+            return []
+        found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [p for _, _, p in found]
+
+    def _prune_backups(self, keep: int | None = None, protect: Sequence[Path | str] | None = None) -> list[Path]:
+        """只清理超出保留份数的旧备份目录；保护 install_halt/未消费结果/本轮备份。"""
+        keep_n = self.backup_keep_count if keep is None else int(keep)
+        if keep_n < 1:
+            keep_n = 1
+        protected: set[Path] = set()
+        for raw in list(protect or []) + self._protected_backup_paths():
+            if not raw:
+                continue
+            try:
+                protected.add(Path(str(raw)).resolve())
+            except Exception:
+                continue
+        dirs = self._iter_backup_dirs()
+        keep_set: set[Path] = set(protected)
+        for p in dirs[:keep_n]:
+            try:
+                keep_set.add(p.resolve())
+            except Exception:
+                continue
+        removed: list[Path] = []
+        for p in dirs:
+            try:
+                if p.resolve() in keep_set:
+                    continue
+                shutil.rmtree(p, ignore_errors=True)
+                removed.append(p)
+            except OSError:
+                continue
+        try:
+            if self.backup_dir.is_dir() and not any(self.backup_dir.iterdir()):
+                self.backup_dir.rmdir()  # 仅当目录为空时删除
+        except OSError:
+            pass
+        return removed
+
     def _active_apply_locks(self, max_age: float = 24 * 3600) -> list[Path]:
         """返回 work_dir 中 24h 内仍活动的 apply_update_*.lock（bat 替换脚本运行标记）。"""
         active: list[Path] = []
@@ -1595,6 +1738,12 @@ class AutoUpdater:
                     )
         if not getattr(sys, "frozen", False):
             raise UpdateError("install() 仅支持 PyInstaller 打包后的 frozen exe；开发态 python 运行禁止覆盖环境")
+        if _is_process_elevated() and not self.allow_elevated_install:
+            raise UpdateError(
+                "检测到当前进程以管理员权限运行，拒绝执行自更新（更新工作目录位于用户可写目录，"
+                "存在本地提权/脚本劫持风险）；请以普通用户运行，或仅在自行确保工作目录 ACL 仅当前用户可写时"
+                "显式传入 allow_elevated_install=True"
+            )
         staging_resolved = staging.resolve()
         staging_root = (self.work_dir / "staging").resolve()
         if staging_resolved != staging_root and staging_root not in staging_resolved.parents:
@@ -1722,15 +1871,16 @@ class AutoUpdater:
                     ),
                 )
 
-                # 仅 CREATE_NO_WINDOW + SW_HIDE。旧实现把 DETACHED_PROCESS 一起按位或，
-                # 结果替换期间 robocopy / ping 会弹出带命令行的黑框（迭代12 实测复现并修复）。
+                # 文稿台适配 2/3：只用 CREATE_NO_WINDOW + SW_HIDE，不与 DETACHED_PROCESS
+                # 混用（两者同用会让 robocopy / ping 弹出可见命令行窗口，迭代12 实测修复）。
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 # 不提前消费/删除上一轮 update_result.txt 与 backup：
                 # 新脚本成功写入结果时会覆盖结果文件；若脚本启动失败，仍保留上次结果给主程序展示。
-                # 用 bat.name + cwd 启动，避开 cmd /c 对带空格路径的引号解析问题
+                # 使用绝对路径系统 cmd.exe，并在 System32 下运行，避免用户可写工作目录中的同名 exe/脚本劫持；
+                # 批处理路径用 /s + 双层引号传参，兼容用户名目录含空格 / & / () 的情况
                 subprocess.Popen(
-                    ["cmd.exe", "/c", bat.name],
-                    cwd=str(self.work_dir),
+                    _apply_cmdline(bat),
+                    cwd=str(_system32_dir()),
                     env=_clean_child_env(),
                     creationflags=flags,
                     startupinfo=_hidden_startupinfo(),
@@ -1799,7 +1949,7 @@ class AutoUpdater:
     def consume_update_result(self) -> dict | None:
         """读取并消费上一轮替换结果（status=ok / backup_failed / rolled_back / rollback_failed / wait_timeout）。
 
-        - 成功：清理 backup 目录与结果文件，返回 dict；
+        - 成功：保留最近 backup_keep_count 份备份并清理更旧备份，删除结果文件，返回 dict；
         - 失败：保留 backup 供人工恢复，返回 dict（含 status/rc/rollback_rc）供 UI 提示。
         """
         tmp = self.result_file.with_name(f".result.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
@@ -1834,23 +1984,8 @@ class AutoUpdater:
         status = result.get("status", "")
         if status == "ok":
             backup_raw = result.get("backup")
-            removed_specific = False
-            if backup_raw:
-                try:
-                    bp = Path(backup_raw).resolve()
-                    root = self.backup_dir.resolve()
-                    if bp == root or root in bp.parents:
-                        shutil.rmtree(bp, ignore_errors=True)
-                        removed_specific = True
-                except Exception:
-                    pass
-            if not removed_specific:
-                shutil.rmtree(self.backup_dir, ignore_errors=True)
-            else:
-                try:
-                    self.backup_dir.rmdir()  # 仅当目录为空时删除
-                except OSError:
-                    pass
+            # 不删除本轮成功备份：保留最近 backup_keep_count 份，供人工回滚/恢复；只清理更旧备份
+            self._prune_backups(self.backup_keep_count, protect=[backup_raw] if backup_raw else None)
             if "to" in result:
                 with self._lock:
                     state = self._load_state()
@@ -1945,8 +2080,9 @@ class AutoUpdater:
             self._emit("[update] 另一个更新实例正在运行，跳过 cleanup")
             return
         try:
-            # 批处理启动后会写 apply_update_<stamp>.lock；24h 内存在活动锁时说明安装脚本正在运行，不能删 staging/download
-            if self._active_apply_locks():
+            # 批处理启动后会写 apply_update_<stamp>.lock；24h 内存在活动锁时说明安装脚本正在运行，不能删 staging/download/备份
+            apply_active = bool(self._active_apply_locks())
+            if apply_active:
                 self._emit("[update] 检测到正在运行的替换脚本锁，跳过清理 staging/download")
             else:
                 try:
@@ -1983,6 +2119,10 @@ class AutoUpdater:
                             old_log.unlink()
                         except OSError:
                             pass
+                if not apply_active:
+                    removed = self._prune_backups(self.backup_keep_count)
+                    if removed:
+                        self._emit(f"[update] 已清理 {len(removed)} 份过期备份，保留最近 {self.backup_keep_count} 份")
             except Exception:
                 pass
         finally:

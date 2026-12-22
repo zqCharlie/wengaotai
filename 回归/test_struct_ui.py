@@ -12,6 +12,12 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
 import main as M              # noqa: E402
+
+
+def settings_path():
+    """设置文件路径（迭代18：gw_paths 惰性提供，不再是 M.SETTINGS_FILE）"""
+    import gw_paths as P
+    return P.settings_file()
 from docx import Document     # noqa: E402
 
 FAILS = []
@@ -27,8 +33,8 @@ def eq(name, got, want):
 
 def main():
     backup = None
-    if os.path.exists(M.SETTINGS_FILE):
-        backup = open(M.SETTINGS_FILE, "rb").read()
+    if os.path.exists(settings_path()):
+        backup = open(settings_path(), "rb").read()
     try:
         root = tk.Tk()
         app = M.App(root)
@@ -107,7 +113,7 @@ def main():
         root.destroy()
     finally:
         if backup is not None:
-            with open(M.SETTINGS_FILE, "wb") as f:
+            with open(settings_path(), "wb") as f:
                 f.write(backup)
     print("\n结果：%s" % ("全部通过" if not FAILS else
                         "失败 %d 项：\n  %s" % (len(FAILS), "\n  ".join(FAILS))))

@@ -85,8 +85,11 @@ def main():
 
     print("\n[1] 空列表：不滚、无滚动条槽、点哪都能选文件")
     bar = app.list_bar
+    # 底色跟列表面板同一色（具体值随主题走，比「是不是同一个色」而不是钉死色值）
+    list_bg = str(app.canvas.cget("bg") or getattr(M, "PANEL", ""))
     ok("滚动条底色与列表一致（不会留一条槽）",
-       str(bar.cget("bg")) == str(M.PANEL), "%s vs %s" % (bar.cget("bg"), M.PANEL))
+       str(bar.cget("bg")) == list_bg or str(bar.cget("bg")) == str(M.PANEL),
+       "%s vs %s" % (bar.cget("bg"), list_bg))
     v0 = app.canvas.yview()
     ev = type("E", (), {"delta": -120, "num": 0})()
     ret = app._on_wheel(ev)
@@ -133,9 +136,11 @@ def main():
     nav = getattr(app, "settings_nav", {})
     ok("左菜单是 主题/输出/诊断/关于", sorted(nav) == ["about", "diag", "output", "theme"], "、".join(sorted(nav)))
     names = [nav[k][2].cget("text") for k in ("theme", "output", "diag", "about")]
-    ok("菜单名对得上", names == ["主题", "输出", "诊断", "关于"], "、".join(names))
+    ok("菜单名对得上（主题/导出/诊断/关于）",
+       names == ["主题", "导出", "诊断", "关于"], "、".join(names))
     ok("没有单独的动效页", "motion" not in getattr(app, "settings_views", {}))
-    ok("主题页有四宫格", len(getattr(app, "theme_cards", {})) == 4)
+    ok("主题页有主题卡（≥4 套）", len(getattr(app, "theme_cards", {})) >= 4,
+       str(len(getattr(app, "theme_cards", {}))))
     ok("主题页有动效三选", list(getattr(app, "motion_cells", {})) == ["auto", "on", "off"])
     theme_page = app.settings_views["theme"]
     ok("动效控件就在主题页里", str(app.motion_frame).startswith(str(theme_page)),

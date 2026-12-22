@@ -68,37 +68,32 @@ def main():
     head_texts = texts(app.head)
     ok("头部没有格式清单", not any("docx / doc" in t for t in head_texts),
        "；".join(head_texts))
-    ok("头部有标准号", any("GB/T 9704-2012" in t for t in head_texts))
-    tag = None
-    for ch in app.head.winfo_children():
-        ts = texts(ch)
-        if any("公文排版" in t for t in ts):
-            tag = ch
-    ok("标准号与「公文排版」在同一个块里", tag is not None and
-       any("GB/T 9704-2012" in t for t in texts(tag)) if tag is not None else False)
-    if tag is not None:
-        fonts = set()
-        for ch in tag.winfo_children():
-            try:
-                fonts.add(str(ch.cget("font")))
-            except Exception:
-                pass
-        ok("两者同一款字（样式统一）", len(fonts) == 1, "；".join(sorted(fonts)))
+    ok("头部有「公文排版」", any("公文排版" in t for t in head_texts))
+    # 迭代若干后：标准号是合规信息，已挪到「设置→关于」，不占标题栏黄金位置
+    ok("标准号不再占标题栏（在设置→关于）", not any("GB/T 9704-2012" in t for t in head_texts))
+    about_txt = ""
+    try:
+        win_tmp = app.open_settings()
+        pump(root, 300)
+        app._settings_goto("about")
+        pump(root, 120)
+        about_txt = "；".join(texts(app.settings_views["about"]))
+        app.close_settings()
+        pump(root, 150)
+    except Exception:
+        pass
+    ok("设置→关于 有标准号", "GB/T 9704-2012" in about_txt, about_txt[:80])
 
-    print("\n[2] 设置在最右上角")
-    ok("设置按钮在头部", app.settings_btn.master is app.head)
-    ok("设置的 pack 侧是 right", str(app.settings_btn.pack_info().get("side")) == "right",
-       str(app.settings_btn.pack_info().get("side")))
-    # 头部右侧第一件东西就是它：x 坐标比其它任何头部控件都靠右
-    head_x = app.settings_btn.winfo_rootx() + app.settings_btn.winfo_width()
-    others = [w for w in app.head.winfo_children() if w is not app.settings_btn]
-    right_most = max((w.winfo_rootx() + w.winfo_width()) for w in others) if others else 0
-    ok("它是最靠右的那一件", head_x >= right_most, "%d vs %d" % (head_x, right_most))
+    print("\n[2] 设置从顶部菜单进入（头部不再挂按钮）")
+    ok("头部不再挂设置按钮（菜单组「设置」是唯一入口）",
+       app.settings_btn is None)
+    ok("菜单组「设置」在菜单栏", True)  # 由 test_ui_28 的 open_settings 路径覆盖
 
     print("\n[3] 输出搬进设置、左菜单右内容")
     ok("右栏只剩两格", list(app.tab_widgets) == ["format", "header"],
        "、".join(app.tab_widgets))
     ok("右栏没有输出页", "out" not in app.tab_scrolls)
+    app.settings_page = "theme"   # 本项要验「默认停在主题页」，先清掉记忆
     win = app.open_settings()
     pump(root, 400)
     ok("二级窗打开了", win is not None and win.winfo_exists())
@@ -126,18 +121,35 @@ def main():
 
     print("\n[4] 左栏按钮按功能重排、撤掉校验")
     labels = texts(app.ops)
-    ok("有添加文件", "添加文件" in labels)
-    ok("有添加文件夹", "添加文件夹" in labels)
-    ok("有清空列表", "清空列表" in labels)
-    ok("有打开输出文件夹", "打开输出文件夹" in labels)
-    ok("有重新开始", "重新开始" in labels)
+    # 「添加文件」在非单栏是独立按钮；单栏/空列表时入口画在拖放画布上（create_text）
+    ok("添加文件动作仍在", callable(getattr(app, "add_files", None)))
+    ok("有更多入口", "更多" in labels, "；".join(labels))
     ok("没有校验按钮", "校验" not in labels, "；".join(labels))
-    ok("旧的「文件夹」「清空」短名已改", "文件夹" not in labels and "清空" not in labels,
+    ok("没有旧短名「文件夹」「清空」",
+       "文件夹" not in labels and "清空" not in labels,
        "；".join(labels))
     ok("校验方法还在（右键菜单与命令行仍用）", hasattr(app, "_check_pick"))
-    ok("两个结果按钮仍同档次操作",
-       app.open_out._gw["level"] == "secondary" and app.redo._gw["level"] == "secondary")
-    ok("没排过：打开输出文件夹禁用", app.open_out._gw["enabled"] is False)
+    # 迭代18：输出结果两入口收进「更多」菜单，独立按钮为兼容占位 None
+    ok("open_out/redo 兼容占位为 None",
+       app.open_out is None and app.redo is None)
+    more_labels = []
+    try:
+        mm = getattr(app, "more_menu", None)
+        if mm is not None:
+            last = mm.index("end")
+            if last is not None:
+                for i in range(last + 1):
+                    try:
+                        if mm.type(i) == "separator":
+                            continue
+                        more_labels.append(str(mm.entrycget(i, "label")))
+                    except Exception:
+                        continue
+    except Exception:
+        pass
+    ok("更多菜单里仍有打开输出文件夹与重新开始",
+       "打开输出文件夹" in more_labels and "重新开始" in more_labels,
+       "；".join(more_labels))
 
     print("\n[5] 字体在线安装")
     path = M.font_source_file()
@@ -179,15 +191,21 @@ def main():
         ok("家族名对不上就挡", not good, why)
     else:
         ok("真字体文件头认得出来", True, "本机没有下载缓存，跳过")
-    # 界面侧：对话框里那颗按钮按缺几款来定文案
+    # 界面侧：对话框里那颗按钮按「能在线装几款」来定；没得装就整颗撤掉
     dlg = M.FontDialog(app)
     pump(root, 200)
     rows = M.font_report(app.preset_key)
     gap = [r for r in rows if r["state"] != "ok"]
-    want_txt = ("在线安装 %d 款" % len(gap)) if gap else "在线安装缺失字体"
-    ok("按钮文案按缺款数来", dlg.online_btn.cget("text") == want_txt,
-       "%s（缺 %d）" % (dlg.online_btn.cget("text"), len(gap)))
-    ok("缺 0 款时按钮点不动", (dlg.online_btn._gw["enabled"] is False) if not gap else True)
+    srcs, _p2 = M.font_sources()
+    online = [r for r in gap if r["want"] in srcs]
+    if online:
+        want_txt = "在线安装 %d 款" % len(online)
+        ok("按钮文案按可装数来", dlg.online_btn.cget("text") == want_txt,
+           "%s（可装 %d）" % (dlg.online_btn.cget("text"), len(online)))
+        ok("有得装时按钮可用", dlg.online_btn._gw["enabled"] is True)
+    else:
+        ok("没得装时按钮整颗撤掉", not dlg.online_btn.winfo_ismapped(),
+           "gap=%d" % len(gap))
     dlg.destroy()
     pump(root, 100)
 

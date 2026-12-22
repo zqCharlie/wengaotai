@@ -5,4 +5,5 @@ reportlab>=4.0
 Pillow>=10.0
 pywin32>=306            # Word/WPS COM：转 PDF、预览、PDF 导出、量页
 pypdfium2>=4.30          # 预览内核：把 PDF 渲成位图。漏装 → 第三步报「预览组件缺失」
+tkinterdnd2>=0.4.2       # 拖放（Tk DnD）。漏装 → 界面仍可用，但拖文件进列表失效（质检 Q6）
 pyinstaller>=6.0         # 仅打包时需要

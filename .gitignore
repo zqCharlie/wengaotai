@@ -1,8 +1,25 @@
+# 构建/缓存
 __pycache__/
 *.pyc
 *.log
+*.bak
+*.exe
 data/
 build/
 dist/
 更新发布/release/
 更新发布/keys/
+更新发布/keygen.out
+
+# 运行生成物（示例目录只放源样稿 docx）
+示例/*_排版*.docx
+示例/*.pdf
+示例/*首页.png
+示例/.文稿台-*.jsonl
+回归/输出/
+回归/_fake_font.ttf
+
+# 调试残留
+_dbg.py
+ux_verify*.py
+*.fault

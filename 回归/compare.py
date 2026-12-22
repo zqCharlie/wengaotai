@@ -5,6 +5,7 @@
     python compare.py                # 建基线（第一次跑时才允许）
     python compare.py                # 之后每次都对比，有差异退出码 1
     python compare.py --force-baseline   # 明确重建基线（会覆盖旧基线）
+    python compare.py --out=路径.json    # 白名单输出位置（默认 回归/输出/版面白名单.json）
 
 差异一律视为回归，除非你有意改了排版规则——那种情况应先改规则、再经同意重建基线。
 """
@@ -26,6 +27,8 @@ import snapshot as S           # noqa: E402
 样本目录 = os.path.join(HERE, "样稿")
 基线目录 = os.path.join(HERE, "baseline")
 输出目录 = os.path.join(tempfile.gettempdir(), "gw_regression_out")
+# 白名单落仓库内，干净克隆可跑（质检 Q4：旧路径 ../../自测评审/结果/ 在仓库外）
+白名单路径 = os.path.join(HERE, "输出", "版面白名单.json")
 
 红头配置 = {
     "enabled": True, "org": "深圳市×××人民政府文件", "zh": "深府", "year": "2026",
@@ -161,10 +164,17 @@ def 主流程():
     if WLO:
         print("白名单 %d 处：行距 580→579 twips（GB/T 9704 §7.3.3 每面 22 行）" % len(WLO))
         import json as _j
-        with open(os.path.join(os.path.dirname(__file__), "..", "..", "自测评审",
-                              "结果", "版面白名单.json"), "w", encoding="utf-8") as f:
+        out_path = 白名单路径
+        for a in sys.argv:
+            if a.startswith("--out="):
+                out_path = a[6:]
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
             _j.dump([{"路径": a, "基线": b, "实际": c, "条款": "GB/T 9704 §7.3.3"}
                      for a, b, c in WLO], f, ensure_ascii=False, indent=1)
+        print("白名单已写出：%s" % out_path)
     if 总数差异:
         print("共 %d 处差异 —— 视为回归，先定位再谈重建基线" % 总数差异)
         return 1

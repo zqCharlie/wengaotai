@@ -11,6 +11,8 @@
   GITEE_TOKEN   Gitee 私人令牌（projects / releases / contents 权限）
 
 所有仓库、URL、应用名、路径均来自配置文件（默认 autoupdate.json），不在代码里写死。
+构建时固定启用 --fail-on-sensitive：密钥/凭据文件始终拒绝，配置/数据文件默认拒绝；
+日志中的 URL 会脱敏 userinfo/query/fragment。
 """
 from __future__ import annotations
 
@@ -54,6 +56,24 @@ def _ensure_utf8_stdio() -> None:
                 pass
 
 
+def _redact_url(url: str) -> str:
+    """日志中隐藏 URL 的 userinfo、query、fragment，避免泄露签名/访问 token。"""
+    try:
+        sp = urllib.parse.urlsplit(str(url))
+    except Exception:
+        return "<invalid-url>"
+    if sp.scheme.lower() in ("http", "https"):
+        host = sp.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"  # IPv6 字面量保留方括号
+        if sp.port:
+            host += f":{sp.port}"
+        return urllib.parse.urlunsplit((sp.scheme, host, sp.path, "", ""))
+    if sp.scheme.lower() == "file":
+        return "file://" + sp.path
+    return urllib.parse.urlunsplit((sp.scheme, "", sp.path, "", "")) or "<invalid-url>"
+
+
 _RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 _RETRYABLE_METHODS = {"GET", "HEAD", "DELETE", "PUT"}
 
@@ -86,11 +106,11 @@ def _http_request(method: str, url: str, *, headers: dict | None = None,
                   retries: int | None = None) -> tuple[int, bytes]:
     """HTTP 请求：对 GET/HEAD/DELETE/PUT 的 429/5xx/网络错误指数退避 + 抖动重试，尊重 Retry-After。
 
-    非幂等 POST（创建 Release 等）不自动重试，避免重复创建；错误信息只保留脱敏 URL（去 query）。
+    非幂等 POST（创建 Release 等）不自动重试，避免重复创建；错误信息统一用脱敏 URL（去 userinfo/query/fragment）。
     """
     upper = method.upper()
     attempts = (3 if retries is None else max(1, int(retries))) if upper in _RETRYABLE_METHODS else 1
-    redacted = url.split("?", 1)[0]
+    redacted = _redact_url(url)
     last_err = ""
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
@@ -199,6 +219,105 @@ def _read_client_version(base: Path, client_config: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+# ---- 文稿台本地增强（质检 Q2 / Q7-6）：版本一致性 + 标签指向校验 ----
+_MAIN_VERSION_RE = mr.re.compile(r"""^VERSION\s*=\s*['"]([^'"]+)['"]""", mr.re.M)
+_FILEVERS_RE = mr.re.compile(r"""filevers=\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\)""")
+
+
+def _read_main_version(base: Path, client_config: str) -> str | None:
+    """main.py 里的 `VERSION = "x.y.z"`（与 client_config 同目录）。"""
+    p = (base / client_config).parent / "main.py"
+    if not p.is_file():
+        return None
+    try:
+        text = p.read_text("utf-8")
+    except OSError:
+        return None
+    m = _MAIN_VERSION_RE.search(text)
+    return m.group(1).strip() if m else None
+
+
+def _read_version_info(base: Path) -> str | None:
+    """`打包/version_info.txt` 的 filevers=(a,b,c,d) → "a.b.c.d"。"""
+    for cand in ((base / ".." / "打包" / "version_info.txt"), (base / "version_info.txt")):
+        try:
+            p = cand.resolve()
+        except OSError:
+            continue
+        if not p.is_file():
+            continue
+        try:
+            text = p.read_text("utf-8")
+        except OSError:
+            continue
+        m = _FILEVERS_RE.search(text)
+        if m:
+            return ".".join(m.groups())
+    return None
+
+
+def _repo_client_path(cfg_paths: dict, client_config: str) -> str:
+    """客户端配置在 git 仓库里的相对路径（供标签指向校验读文件）。
+
+    默认按「autoupdate.json 位于仓库内 `更新发布/`」推导；布局不同可在
+    autoupdate.json 的 paths.repo_client_config 显式指定。
+    """
+    explicit = str(cfg_paths.get("repo_client_config") or "").strip()
+    if explicit:
+        return explicit.strip("/")
+    posix_cc = str(client_config).replace("\\", "/")
+    norm = os.path.normpath("更新发布/" + posix_cc).replace("\\", "/")
+    return norm.lstrip("./")
+
+
+def _tag_client_version(source: dict, tag: str, repo_client_path: str) -> tuple[str | None, str]:
+    """读取 git tag 指向提交中的 APP_VERSION。
+
+    返回 (version, status)；status：ok / missing / no-token / unsupported / httpNNN / bad-content。
+    标签校验只认「tag 提交里的客户端配置版本 == 发布版本」，杜绝 vX 指向 X-1 源码（质检 Q2）。
+    """
+    import base64 as _b64
+    stype = str(source.get("type") or "")
+    repo = str(source.get("repo") or "").strip()
+    if stype == "github-release":
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if not token:
+            return None, "no-token"
+        url = ("%s/repos/%s/contents/%s?ref=%s"
+               % (_GITHUB_API, repo,
+                  urllib.parse.quote(repo_client_path, safe="/"),
+                  urllib.parse.quote(tag, safe="")))
+        status, body = _http_request("GET", url, headers=_github_headers(token))
+        if status == 404:
+            return None, "missing"
+        if status != 200:
+            return None, "http%d" % status
+        try:
+            data = json.loads(body.decode("utf-8"))
+            text = _b64.b64decode(data.get("content") or "").decode("utf-8")
+        except Exception:
+            return None, "bad-content"
+        m = _CLIENT_VERSION_RE.search(text)
+        return (m.group(1).strip() if m else None), "ok"
+    if stype == "gitee-release":
+        token = os.environ.get("GITEE_TOKEN")
+        if not token:
+            return None, "no-token"
+        st, bd, _enc = _gitee_contents_get(repo, repo_client_path, token, {"ref": tag})
+        if st == 404:
+            return None, "missing"
+        if st != 200:
+            return None, "http%d" % st
+        try:
+            data = json.loads(bd.decode("utf-8"))
+            text = _b64.b64decode(data.get("content") or "").decode("utf-8")
+        except Exception:
+            return None, "bad-content"
+        m = _CLIENT_VERSION_RE.search(text)
+        return (m.group(1).strip() if m else None), "ok"
+    return None, "unsupported"
+
+
 def _verify_manifest_url(url: str, manifest_path: Path, attempts: int = 5, delay: float = 1.5) -> None:
     """发布后回读线上 manifest，核对 version/sha256/size 与本地一致。"""
     local = json.loads(manifest_path.read_text("utf-8"))
@@ -223,7 +342,7 @@ def _verify_manifest_url(url: str, manifest_path: Path, attempts: int = 5, delay
                 elif data.get("size") != local.get("size"):
                     last_err = "size 不一致"
                 else:
-                    print(f"[verify] {url} version={data.get('version')} sha256={str(data.get('sha256'))[:12]}...")
+                    print(f"[verify] {_redact_url(url)} version={data.get('version')} sha256={str(data.get('sha256'))[:12]}...")
                     return
             else:
                 last_err = f"HTTP {status}"
@@ -231,7 +350,7 @@ def _verify_manifest_url(url: str, manifest_path: Path, attempts: int = 5, delay
             last_err = str(exc)
         if attempt < attempts - 1:
             time.sleep(delay)
-    raise SystemExit(f"发布后回读校验失败 {url}: {last_err}")
+    raise SystemExit(f"发布后回读校验失败 {_redact_url(url)}: {last_err}")
 
 
 def _verify_github_release(repo: str, tag: str, manifest_path: Path, zip_path: Path, token: str) -> None:
@@ -287,6 +406,8 @@ def _gitee_contents_get(repo: str, rel_path: str, token: str, params: dict | Non
             return status, body, variant
         if idx == 0 and status not in (404, 405):
             return status, body, variant
+        # idx > 0：只有非 404/405 且 < 500 的错误才覆盖第一路由的结果；
+        # 5xx 回落为第一路由（第一路由 404 时按未发布继续，未发布时第二路由 500 不阻断发布）
         if idx > 0 and status not in (404, 405) and status < 500:
             return status, body, variant
     assert first is not None
@@ -501,14 +622,14 @@ def _fetch_online_version(source: dict, stype: str, branch: str, token: str | No
             raise SystemExit(f"GitHub 线上版本检查失败：Releases API HTTP {api_st}")
         return None
     if status != 200:
-        raise SystemExit(f"抓取线上 manifest 失败 {url}: HTTP {status}")
+        raise SystemExit(f"抓取线上 manifest 失败 {_redact_url(url)}: HTTP {status}")
     try:
         data = json.loads(body.decode("utf-8-sig"))
         v = str(data.get("version") or "").strip()
     except Exception as exc:
-        raise SystemExit(f"线上 manifest 解析失败 {url}: {exc}") from exc
+        raise SystemExit(f"线上 manifest 解析失败 {_redact_url(url)}: {exc}") from exc
     if not VERSION_RE_OK(v):
-        raise SystemExit(f"线上 manifest version 不合法 {url}: {v!r}")
+        raise SystemExit(f"线上 manifest version 不合法 {_redact_url(url)}: {v!r}")
     return v
 
 
@@ -846,7 +967,7 @@ def _resolve_path(base: Path, value) -> Path | None:
 
 
 def _norm_sources(selected: list[str] | None, sources: list[dict]) -> list[dict]:
-    names = [s.get("name") for s in sources]
+    names = [s.get("name") for s in sources if isinstance(s, dict)]
     if not selected:
         return sources
     wanted = []
@@ -894,6 +1015,9 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--notes", default=None,
                     help="更新说明；不传则保持线上已有 Release 说明不变（传 --notes \"\" 可显式清空）")
     ap.add_argument("--expires", default=None, help="manifest 过期时间（UTC ISO8601，透传给 make_release --expires）")
+    ap.add_argument("--published-at", default=None,
+                    help="manifest 发布时间（UTC ISO8601）。多源发布时缺省则生成一次并写进所有源"
+                         "——两源 latest.json 时间戳一致（质检 Q7-7）")
     ap.add_argument("--sign-key", default=None, help="Ed25519 私钥文件（默认配置 paths.sign_key）")
     ap.add_argument("--min-version", default=None, help="低于该版本的客户端强制更新")
     ap.add_argument("--mandatory", action="store_true", help="标记强制更新")
@@ -905,6 +1029,8 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="已弃用：等同 --republish，不再允许降级")
     ap.add_argument("--allow-version-mismatch", action="store_true",
                     help="仅测试：允许 --version 与 autoupdate.json / autoupdate_config.py 不一致")
+    ap.add_argument("--skip-tag-check", action="store_true",
+                    help="跳过「git 标签指向的源码版本 == 发布版本」校验（质检 Q2；默认不跳过）")
     ap.add_argument("--no-verify", action="store_true", help="发布后跳过线上 manifest 回读校验")
     ap.add_argument("--offline-check", action="store_true",
                     help="跳过发布前线上版本单调性检查（仅建议离线/测试环境使用）")
@@ -921,7 +1047,13 @@ def main(argv: list | None = None) -> int:
     sources = cfg.get("sources")
     if not isinstance(sources, list) or not sources:
         raise SystemExit("配置缺少 sources 列表（可参考 autoupdate.example.json）")
+    if not all(isinstance(s, dict) for s in sources):
+        raise SystemExit("sources 中每一项必须是对象")
     selected_sources = _norm_sources(args.source, sources)
+    if not selected_sources:
+        raise SystemExit(
+            f"--source 未选择任何有效源: {args.source!r}；可选: {[s.get('name') for s in sources]} 或 all"
+        )
 
     # 应用名/版本等统一校验
     app_name = mr._validate_name(str(cfg_app.get("name") or ""), mr._APP_RE, "app.name")
@@ -950,6 +1082,20 @@ def main(argv: list | None = None) -> int:
                 f"版本不一致：{client_config} APP_VERSION={client_version!r}，发布版本={version!r}；"
                 f"请先运行 python tools/bump_version.py {version}"
             )
+        # 质检 Q7-6：main.py 的 VERSION 与 打包/version_info.txt 也必须同步
+        main_version = _read_main_version(base, client_config)
+        if main_version is not None and main_version != version:
+            raise SystemExit(
+                f"版本不一致：main.py VERSION={main_version!r}，发布版本={version!r}；"
+                f"请同步 main.py 的 VERSION 后再发布"
+            )
+        vi_version = _read_version_info(base)
+        if vi_version is not None and mr.re.match(r"^\d+\.\d+\.\d+$", version or ""):
+            if vi_version != version + ".0":
+                raise SystemExit(
+                    f"版本不一致：打包/version_info.txt filevers={vi_version!r}，发布版本={version!r}；"
+                    f"请同步 version_info.txt（期望 {version}.0）后再发布"
+                )
     if "-" in version:
         print("[warn] 当前为预发布版本；GitHub releases/latest 不含 prerelease，beta 通道请使用 Gitee/static 源或独立清单地址")
     src = Path(args.src).expanduser().resolve() if args.src else _resolve_path(base, cfg_paths.get("dist"))
@@ -1034,7 +1180,41 @@ def main(argv: list | None = None) -> int:
         preflight.append({"source": source, "sname": sname, "stype": stype, "tag_prefix": tag_prefix,
                           "tag": tag, "repo": repo, "branch": branch, "manifest_rel": manifest_rel, "out_dir": out_dir})
 
+    # 质检 Q2：拒绝「vX 标签指向 X-1 源码」的错位发布——标签提交里的 APP_VERSION
+    # 必须等于发布版本。流程必须是：提交并推送源码 → 打标签 → 再运行本工具。
+    if not args.dry_run and not args.skip_tag_check and not args.allow_version_mismatch:
+        repo_client = _repo_client_path(cfg_paths, client_config)
+        for plan in preflight:
+            if plan["stype"] not in ("github-release", "gitee-release"):
+                continue
+            tag_v, st = _tag_client_version(plan["source"], plan["tag"], repo_client)
+            sname = plan["sname"]
+            if st == "no-token":
+                print(f"[warn] {sname}: 未设置 token，跳过标签指向校验（正式发布请勿跳过）")
+                continue
+            if st == "missing":
+                raise SystemExit(
+                    f"{sname}: 标签 {plan['tag']} 不存在（或标签提交缺少 {repo_client}）。"
+                    f"请先把 {version} 的源码与版本号提交并推送，再打标签 {plan['tag']}，然后发布"
+                )
+            if st != "ok":
+                raise SystemExit(f"{sname}: 读取标签 {plan['tag']} 的 {repo_client} 失败（{st}）")
+            if tag_v != version:
+                raise SystemExit(
+                    f"{sname}: 标签 {plan['tag']} 指向的提交 APP_VERSION={tag_v!r}，与发布版本 {version!r} 不一致"
+                    f"（标签错位，质检 Q2）。请把标签重新指向 {version} 的源码提交后再发布"
+                )
+            print(f"[check] {sname}: 标签 {plan['tag']} 指向 APP_VERSION={tag_v} ✓")
+
     results: list[tuple[str, str, str]] = []
+    # 质检 Q7-7：多源共用同一 published_at，避免 Gitee/GitHub 两份 latest.json 时间戳不一致
+    # （否则客户端先装 GitHub 源会记下更晚的 installed_published_at，再看 Gitee 同版本会被抗回滚跳过）。
+    shared_published_at = args.published_at
+    if not shared_published_at:
+        from datetime import datetime, timezone
+        shared_published_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    shared_published_at, _ = mr.validate_release_time_args(expires, shared_published_at)
+    print(f"[publish] manifest published_at（所有源共用）：{shared_published_at}")
     for plan in preflight:
         source = plan["source"]
         sname = plan["sname"]
@@ -1101,9 +1281,11 @@ def main(argv: list | None = None) -> int:
             "--platform", platform,
             "--manifest-name", manifest_name,
             "--notes", build_notes,
+            "--fail-on-sensitive",
         ]
         if expires:
             build_args += ["--expires", expires]
+        build_args += ["--published-at", shared_published_at]
         if sign_key:
             build_args += ["--sign-key", str(sign_key)]
         if min_version:
