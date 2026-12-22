@@ -4,8 +4,25 @@ __pycache__/
 *.log
 *.exe
 data/
-build/
 dist/
+
+# PyInstaller 构建缓存（v4.1.9 起源码目录也叫 build/，里面放 spec 与版本资源，
+# 必须入库；只忽略 PyInstaller 生成的那几类产物，不能整目录忽略）
+build/*/
+build/*.toc
+build/*.pyz
+build/*.zip
+build/*.pkg
+build/EXE-*/
+build/PYZ-*/
+build/localpycs/
+build/xref-*.html
+build/warn-*.txt
+build/base_library.zip
+build/文稿台.exe.manifest
+# 根目录那个 PyInstaller 产物工作目录（与源码 build/ 同名，排在仓库外，用绝对锚定避免误伤）
+/build_v*/
+/dist_v*/
 
 # 发布产物与私钥：源码仓库里只留 release/ 的配置与工具
 release/out/
