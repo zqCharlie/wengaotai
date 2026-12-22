@@ -1,12 +1,12 @@
 {
   "version": "4.1.9",
-  "url": "https://gitee.com/zqcharlie9/wengaotai/releases/download/v4.1.9/WengaoTai-4.1.9-win64.zip",
-  "sha256": "8871b483902456c881452d1e544d8dee2e935c71734f6ebd9fb294f29dfa1b0a",
-  "size": 31963699,
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.9/WengaoTai-4.1.9-win64.zip",
+  "sha256": "866edafda1dd4de6eb603ebfe89825a2f4927bc01cecfcd519883970879c0849",
+  "size": 33352109,
   "exe": "文稿台.exe",
-  "notes": "校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）\n设置→导出页去掉说明文字与留白，四个按钮统一样式\n质检整改：更新器升级（更新不再误删同目录文件）、版本标签对齐、更新拦截修复、回归入口可跑绿、表格居中修复、依赖补全",
+  "notes": "校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）\n设置→导出页去掉说明文字与留白，四个按钮统一样式\n质检 Q1–Q8 整改：更新器升级（更新不再误删同目录文件）、版本标签对齐、更新拦截修复、回归入口可跑绿、表格居中修复、依赖补全\n质检第五节结构整改：测试目录收口、发版链去重、示例只留源稿、版本号单一真相源（19 处校验）、根目录清理、使用说明文件结构章节重写",
   "mandatory": false,
-  "published_at": "2026-12-22T03:57:24Z",
-  "signature": "e6144b1a12af5c7b9d921ea6f68a88947b7ba54995d47ed7bba2802f0f8a2fe47bc1082400c5d7b89530e98278c7201e12f4515af6dc39a5b07378dbf63ca801",
+  "published_at": "2026-12-22T07:10:37Z",
+  "signature": "df8925cb96cbaebeebbeb02aaf53dcf3a314ad9b60b056e291d45a7c83983bee03b7c007aec37e0da24d637107c96b7e81b73fd20aa4133be70722676c40210d",
   "key_id": "d45138d83305519a"
 }
