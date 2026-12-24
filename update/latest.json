@@ -1,12 +1,12 @@
 {
   "version": "4.1.10",
-  "url": "https://gitee.com/zqcharlie9/wengaotai/releases/download/v4.1.10/WengaoTai-4.1.10-win64.zip",
+  "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.10/WengaoTai-4.1.10-win64.zip",
   "sha256": "2eb04b3aa95525f27fc77f6ebd2517fa8ff1592d6a5999c7a566f3abe3acaa1e",
   "size": 33582543,
   "exe": "文稿台.exe",
   "notes": "修复「必须更新」提示退不掉的问题：管理员取消强制更新后，软件现在会正常放行，不再被旧记录拦住\n修复打开损坏或加密的 Word 文件时预览长时间卡住：现在会提前检查文件，一秒钟内提示「文件已损坏」或「文档已加密，请先解除密码保护」\n修复更新说明太长时看不到后半段：说明区现在可以完整滚动阅读，按钮不会被顶出窗口",
   "mandatory": false,
   "published_at": "2026-12-24T05:04:03Z",
-  "signature": "7e324754e34b3e665bd74b407d7eb6bb1cbfe7d6730485b370e83fe913d480abf161d19ceab6253dde0814ace99648326b1527810153888a3eb02fe5b65c1e09",
+  "signature": "9865a0fb20675de2e8fe38f794f27b663ee1a30d8da8140f3b05f72e21d4def8bf8deabe05aab1015b84658a854b4e9436f517ac58e553c75182ea0413c32f00",
   "key_id": "d45138d83305519a"
 }
