@@ -29,9 +29,13 @@ CHECK_INTERVAL_HOURS = 24
 ALLOW_LOCAL_SOURCES = False
 # 更新成功后备份保留份数（1–50，只轮转清理更旧备份；上游 win-auto-update ≥ v1.4.5）
 BACKUP_KEEP_COUNT = 3
-# 是否允许以管理员/elevated 进程执行自更新（默认拒绝，防本地提权/脚本劫持；
-# 以管理员运行文稿台时请手动下载更新包覆盖，见发布说明）
-ALLOW_ELEVATED_INSTALL = False
+# 更新拒绝策略（上游 win-auto-update v1.5+ 的三档策略，取值 "balanced" / "strict"）：
+#   balanced（默认）：elevated 安装、受保护目录、抗回滚三项易误伤规则只提示不阻断；
+#                    文稿台另外在替换脚本写出后收窄其 ACL，从根上消除脚本劫持风险，
+#                    因此不再需要「以管理员运行就一律拒绝」。
+#   strict：恢复旧口径，三项全部硬拒绝（企业管控 / 安全敏感场景显式使用）。
+# 排障环境变量：GONGWEN_UPDATE_POLICY=strict 可临时切到严格模式。
+UPDATE_POLICY = "balanced"
 
 # 更新清单地址：Gitee 主源 + GitHub 镜像源（按顺序探测，单源失败自动回退另一源）
 MANIFEST_URLS = [

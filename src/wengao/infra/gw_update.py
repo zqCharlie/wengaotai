@@ -915,6 +915,14 @@ class UpdateManager:
         h = max(1, min(720, h))
         return h * 3600
 
+    def update_policy(self):
+        """更新拒绝策略预设：优先读环境变量（排障用），否则取构建配置，默认 balanced。"""
+        raw = (os.environ.get("GONGWEN_UPDATE_POLICY") or "").strip().lower()
+        if raw in ("balanced", "strict"):
+            return raw
+        cfg = str(getattr(CFG, "UPDATE_POLICY", "balanced") or "balanced").strip().lower()
+        return cfg if cfg in ("balanced", "strict") else "balanced"
+
     def _make_updater(self):
         urls = self.sources()
         allow_local = self.allow_local()
@@ -930,9 +938,12 @@ class UpdateManager:
             allow_unsigned=allow_unsigned,
             allow_insecure_http=allow_local,
             allow_local_sources=allow_local,
-            # 迭代18（质检 Q1）：备份只保留最近 N 份、拒绝 elevated 自更新（上游 v1.4.5+/v1.4.6+）
+            # 迭代18（质检 Q1）：备份只保留最近 N 份
             backup_keep_count=getattr(CFG, "BACKUP_KEEP_COUNT", 3),
-            allow_elevated_install=getattr(CFG, "ALLOW_ELEVATED_INSTALL", False),
+            # 迭代20（2026-12-24）：提权自更新不再一律拒绝。改用上游 v1.5 策略（默认
+            # balanced），并由 app_updater 在替换脚本写出后收窄其 DACL，
+            # 真正断掉「低权限进程改写脚本 → elevated 执行」这条提权链。
+            policy=self.update_policy(),
             log=lambda msg: self.log(str(msg), "dim"),
         )
 

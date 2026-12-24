@@ -1,4 +1,4 @@
-"""Windows exe 自动在线更新模块（纯标准库，无服务器方案）· v1.4.7。
+"""Windows exe 自动在线更新模块（纯标准库，无服务器方案）· v1.5.1。
 
 流程：检查 -> 验签 -> 下载 -> SHA256 校验 -> 解压 -> 退出 -> 批处理脚本
 （备份 -> 覆盖 -> 失败回滚 -> 写结果）-> 重新启动。无需后端服务。
@@ -10,8 +10,13 @@
 - version / app_name / exe_name 白名单校验，解压限制条目数、总大小，拒绝路径穿越与符号链接；
 - 本地目录 / file:// / UNC / http 需要显式开启 allow_local_sources / allow_insecure_http。
 
+更新拒绝策略（policy）：
+- 默认 "balanced"：管理员/elevated 进程、受保护安装目录、抗回滚水位等易误伤项仅告警不阻断；
+- "strict"：恢复 v1.4.7 的全部硬拒绝行为（安全敏感或企业管控场景推荐显式使用）；
+- 也可传 UpdatePolicy 或规则字典按项配置（"block" / "warn" / "allow"）。
+
 用法（主程序里）：
-    from wengao.infra.app_updater import AutoUpdater, UpdateError, UpdateCancelled
+    from app_updater import AutoUpdater, UpdateError, UpdateCancelled
 
     updater = AutoUpdater(
         app_name="YourApp",
@@ -56,15 +61,18 @@ import urllib.request
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-__version__ = "1.4.7"
+__version__ = "1.5.1"
 
 __all__ = [
     "VERSION_RE",
     "AutoUpdater",
     "UpdateCancelled",
     "UpdateError",
+    "UpdatePolicy",
+    "resolve_policy",
     "UpdateSession",
     "APP_NAME_RE",
     "PLATFORM_RE",
@@ -114,6 +122,59 @@ _DEFAULT_MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 _DEFAULT_MAX_EXTRACT_ENTRIES = 20000
 
 
+_POLICY_MODES = ("block", "warn", "allow")
+_POLICY_FIELDS = ("elevated_install", "protected_install_dir", "rollback_guard")
+_POLICY_PRESETS = {
+    "balanced": {"elevated_install": "warn", "protected_install_dir": "warn", "rollback_guard": "warn"},
+    "strict": {"elevated_install": "block", "protected_install_dir": "block", "rollback_guard": "block"},
+}
+
+
+@dataclass(frozen=True)
+class UpdatePolicy:
+    """更新拒绝策略：每条规则取 block（拒绝）/ warn（放行并告警）/ allow（放行不告警）。"""
+
+    elevated_install: str = "warn"
+    protected_install_dir: str = "warn"
+    rollback_guard: str = "warn"
+
+    def __post_init__(self) -> None:
+        for name in _POLICY_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, str) or value.strip().lower() not in _POLICY_MODES:
+                raise ValueError(
+                    f"非法的策略模式 {name}={value!r}（允许值: {', '.join(_POLICY_MODES)}）"
+                )
+            object.__setattr__(self, name, value.strip().lower())
+
+
+def resolve_policy(policy: UpdatePolicy | Mapping[str, str] | str | None = None) -> UpdatePolicy:
+    """把 None / 预设名 / 部分字典 / UpdatePolicy 归一为 UpdatePolicy（默认 balanced）。"""
+    if policy is None:
+        policy = "balanced"
+    if isinstance(policy, UpdatePolicy):
+        return policy
+    if isinstance(policy, str):
+        key = policy.strip().lower()
+        if key not in _POLICY_PRESETS:
+            raise ValueError(
+                f"非法的 policy 预设: {policy!r}（允许值: {', '.join(sorted(_POLICY_PRESETS))}）"
+            )
+        return UpdatePolicy(**_POLICY_PRESETS[key])
+    if isinstance(policy, Mapping):
+        bad = [str(k) for k in policy if k not in _POLICY_FIELDS]
+        if bad:
+            raise ValueError(
+                f"非法的 policy 字段: {bad!r}（允许字段: {', '.join(_POLICY_FIELDS)}）"
+            )
+        merged: dict[str, str] = dict(_POLICY_PRESETS["balanced"])
+        merged.update(policy)
+        return UpdatePolicy(**merged)
+    raise ValueError(
+        f"非法的 policy 类型: {type(policy).__name__}（需要 'balanced' / 'strict' / 字典 / UpdatePolicy）"
+    )
+
+
 def _is_process_elevated() -> bool:
     """当前进程是否以管理员/elevated 令牌运行（仅 Windows 有实际判断）。"""
     if not _IS_WINDOWS:
@@ -122,7 +183,8 @@ def _is_process_elevated() -> bool:
         import ctypes
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
-        return False
+        # 无法确认提权状态时按 elevated 处理（fail-closed）：strict 下拒绝，balanced 下告警后继续
+        return True
 
 
 def _windows_system_root() -> Path:
@@ -136,6 +198,251 @@ def _system_cmd_exe() -> str:
 
 def _system32_dir() -> Path:
     return _windows_system_root() / "System32"
+
+
+# ---------------------------------------------------------- 替换脚本 ACL 加固（文稿台本地）
+#
+# 上游 v1.5.x 用 `policy.elevated_install` 三档策略处理「提权自更新」：
+# 默认 balanced 下只告警不阻断。但「告警后照旧放行」只是在**容忍**风险，
+# 并没有消除风险。提权风险的真实模型是「低权限进程能改写那个将被 elevated
+# 执行的 .bat」——那么把这个 .bat 的 DACL 收窄就断了链，且与父目录是否可写无关。
+#
+# 所以这里在上游策略之外加一道**实质性**防线：
+#   脚本写出 → 立刻 icacls 收窄（SYSTEM + Administrators + 本用户，且不走继承）
+#   → 成功则风险已消除（无需再告警）
+#   → 失败则退回「实测这里到底有没有低权限写入者」，有才拒绝
+# 这样 balanced 既不是「无视风险」，也不再把正常用户锁死。
+
+# 能改写/替换文件内容的原子权限。
+#   F=完全控制  M=修改  W=一般写  WD=写数据/添加文件  AD=追加数据/添加子目录
+#   WA=写属性    GA=完全控制（generic all，少见但语义等价 F）
+# 未列入：RX/GR/GE=只读、DE=删除（删不掉就写不进新内容）、DC=删除子项。
+_PERM_WRITE = frozenset({"F", "M", "W", "WD", "AD", "WA", "GA"})
+
+# 继承专用（inherit-only）标记：只对**将来创建的子对象**生效，对当前对象本身不授权。
+# `C:\Windows` 里就有一条 `CREATOR OWNER:(OI)(CI)(IO)(F)`，它给的是「谁创建谁全控」，
+# 对目录本身毫无授权；不排除它就会把系统目录误判成「有低权限写入者」。
+_PERM_INHERIT_ONLY = "IO"
+
+
+def _current_user_sid() -> str:
+    """当前进程用户的 SID 字符串；取不到返回空串。
+
+    为什么不用 `OpenProcessToken(GetCurrentProcess(), ...)`：
+    ctypes 下 `GetCurrentProcess()` 若不声明 restype，返回值会被截成 32 位，
+    传回去就是「句柄无效(6)」——第一版就是这么写的，SID 一直取不到。
+    `whoami /user /fo csv /nh` 零依赖、结果稳定（输出形如
+    `"desktop-xxx\\user","S-1-5-21-...-500"`），对拍更省事。
+    """
+    if not _IS_WINDOWS:
+        return ""
+    try:
+        r = subprocess.run([str(_system32_dir() / "whoami.exe"), "/user", "/fo", "csv", "/nh"],
+                           capture_output=True, text=True, timeout=15,
+                           encoding="mbcs", errors="replace")
+        if r.returncode != 0:
+            return ""
+        line = (r.stdout or "").strip().splitlines()
+        if not line:
+            return ""
+        parts = [p.strip().strip('"') for p in line[0].split(",")]
+        for p in parts:
+            if p.upper().startswith("S-1-"):
+                return p
+        return ""
+    except Exception:
+        return ""
+
+
+def _self_name() -> str:
+    """`DOMAIN\\user` 形式的本机当前用户名（小写），供与 icacls 主体名比对。"""
+    try:
+        r = subprocess.run([str(_system32_dir() / "whoami.exe")],
+                           capture_output=True, text=True, timeout=10,
+                           encoding="mbcs", errors="replace")
+        return (r.stdout or "").strip().lower()
+    except Exception:
+        return ""
+
+
+def _harden_apply_bat(bat: Path, log=None) -> bool:
+    r"""把替换脚本的 DACL 收窄到「SYSTEM + Administrators + 本用户」，并阻断继承。
+
+    为什么这条最关键：提权风险的本质是「低权限进程能改写将要被 elevated 执行的脚本」。
+    只要这个文件本身不可被低权限改写，链就断了——**与父目录是否用户可写无关**。
+    用 `icacls` 实现（系统自带、无需 pywin32）：
+
+        /inheritance:r   去掉继承来的 ACE（父目录的 Users 写权限不再生效）
+        /grant:r         *S-1-5-18:F *S-1-5-32-544:F *<用户SID>:F
+
+    `:r` 是替换语义，避免「加一条 deny」反而漏掉别的 allow 项。
+
+    返回 True 表示已加固成功（调用方据此决定是否还需要别的判据）。
+
+    为什么要有 SID 兜底：`whoami` 拿不到 SID 时（子进程被拦、环境异常）
+    若直接放弃加固，就会从「有实质防线」退化成「只剩告警」。而当前用户本来
+    就有 `icacls` 认识的名称形式，用它做兜底唯一的风险是用户名含 icacls
+    元字符——所以只在用户名干净（无空格与 `()*:,;=&|<>` 等）时才用。
+    """
+    if not _IS_WINDOWS:
+        return False
+    try:
+        sid = _current_user_sid()
+        name = ""
+        if not sid:
+            # 兜底一：DOMAIN\user 形式（whoami 不带 /user 也能取）
+            raw = _self_name()
+            if raw and not any(ch in raw for ch in ' ()*:,;=&|<>"\'%!^'):
+                name = raw
+        if not sid and not name:
+            if log:
+                log("替换脚本 ACL 未收窄：取不到当前用户 SID 与安全的用户名形式")
+            return False
+        who = ("*%s" % sid) if sid else name
+        grants = ["*S-1-5-18:F", "*S-1-5-32-544:F", "%s:F" % who]
+        cmd = [str(_system32_dir() / "icacls.exe"), str(bat),
+               "/inheritance:r", "/grant:r"] + grants
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                           encoding="mbcs", errors="replace")
+        ok = r.returncode == 0
+        if log:
+            log("替换脚本 ACL %s：%s" % ("已收窄" if ok else "收窄失败",
+                                        (r.stdout or r.stderr or "").strip()[:160]))
+        return ok
+    except Exception as exc:  # noqa: BLE001
+        if log:
+            log("替换脚本 ACL 加固异常：%r" % (exc,))
+        return False
+
+
+def _perm_atoms(perms: str) -> set:
+    r"""把 icacls 的权限串拆成原子集合。
+
+    输入形如 `(OI)(CI)(IO)(F)` 或 `(RX,WD,AD)`，输出 `{"OI","CI","IO","F"}` /
+    `{"RX","WD","AD"}`。
+
+    **为什么必须拆开**：`(W)` 是 `(WD)` 的子串陷阱的反面——`(RX,WD,AD)` 里
+    根本没有独立的 `(W)`，但 `WD`（写数据）就是实打实的写权限。第一版用
+    `"(W)" in perms` 判断，于是 `C:\Users\Public` 上那条 `INTERACTIVE:(RX,WD,AD)`
+    （Everyone 类主体可写）被漏判成「只读」，危险入口反而放行。
+    """
+    s = (perms or "").replace("(", ",").replace(")", ",")
+    return {t.strip().upper() for t in s.split(",") if t.strip()}
+
+
+def _acl_entries(path: Path) -> list:
+    r"""解析 `icacls <path>` 输出，返回 [(主体名小写, 权限串)]。
+
+    两条必须处理的坑：
+
+    1. **首行是「路径 + 第一条 ACE」挤在一起**，例如
+
+           C:\Windows NT SERVICE\TrustedInstaller:(F)
+                     NT AUTHORITY\SYSTEM:(M)
+
+       直接按 `:` split 会把路径 `C:\Windows` 当成主体名的一部分
+       （第一版就是这么错判的：主体被解析成 `c`，权限成了 `/WINDOWS NT SERVICE\TR`）。
+       做法：先从首行里**剥掉已知的路径前缀**，再逐行解析。
+
+    2. **继承专用项（含 `IO`）对当前对象不授权**，解析时直接丢弃；
+       否则 `CREATOR OWNER` 那种 `(OI)(CI)(IO)(F)` 会被当成「有低权限写入者」。
+    """
+    # 允许传 str / Path：本函数是纯文本解析，没必要强制调用方先转 Path，
+    # 但下面要用 `path.exists()` 备候选前缀，先统一收口成 Path。
+    path = Path(path)
+    try:
+        r = subprocess.run([str(_system32_dir() / "icacls.exe"), str(path)],
+                           capture_output=True, text=True, timeout=20,
+                           encoding="mbcs", errors="replace")
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    out = []
+    lines = (r.stdout or "").splitlines()
+    # icacls 基本是「回声」——把命令行里给的路径形式原样打印出来。但为了应付
+    # 相对路径 / 大小写 / 斜杠风格 / 末尾分隔符的差异，多备几个候选做前缀剥离。
+    cands = []
+    for raw_p in (str(path), str(path.resolve()) if path.exists() else ""):
+        if not raw_p:
+            continue
+        for c in (raw_p, raw_p.replace("\\", "/"), raw_p.replace("/", "\\")):
+            c = c.rstrip("\\/").lower()
+            if c and c not in cands:
+                cands.append(c)
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not line:
+            continue
+        if i == 0:
+            # 首行形如 "<path> <name>:(perm)"；把路径剥掉
+            low = line.lower()
+            stripped = False
+            for cand in cands:
+                if low.startswith(cand):
+                    line = line[len(cand):].strip()
+                    stripped = True
+                    break
+            if not stripped:
+                # 兜底：路径没被原样回显（比如 icacls 自己规整成 `\\?\C:\...` 或
+                # 相对路径展开成绝对路径）。此时按「盘符/UNC 开头的首个空白」剥一层，
+                # 至少不会把 `C:\Windows` 整段留在主体名里。
+                line = re.sub(r"^(?:[A-Za-z]:[\\/]|\\\\\S*)\\?[^\s]*\s+", "", line, count=1)
+        if ":" not in line:
+            continue
+        name, _, perms = line.partition(":")
+        name = name.strip().lower()
+        if not name:
+            continue
+        perms = perms.upper()
+        if _PERM_INHERIT_ONLY in _perm_atoms(perms):
+            continue
+        out.append((name, perms))
+    return out
+
+
+def _has_untrusted_writer(paths) -> bool:
+    r"""这些路径上是否存在「低权限也能写」的授权（用于判断提权链是否成立）。
+
+    判据：`icacls <path>` 里每条带写权限的 Allow 项，看主体是否是
+    {SYSTEM, Administrators, 当前用户}。不是的话就是「低权限也可写」的主体
+    （Everyone / Users / Authenticated Users / INTERACTIVE 这类，
+    以及任何不是本机当前用户的具名主体）。
+
+    为什么用 `icacls` 而不是 ctypes 直接读 DACL：第一版走
+    `GetNamedSecurityInfoW` + 手工解 ACE 结构，结果对 `C:\Users\Public`
+    （Everyone 有写权限）也判成「安全」——ACL 结构体对齐极易出错。
+    `icacls` 是系统自带、输出稳定（`DOMAIN\user:(OI)(CI)(M)`），还可以
+    直接按图标量，比自己解结构体可靠得多。
+
+    取不到结果的场合一律返回 False（从宽）。理由：真正要被执行的那个 .bat
+    由 `_harden_apply_bat` 收窄 DACL 兜底，这里再拦一遍只会误伤正常用户。
+    """
+    if not _IS_WINDOWS:
+        return False
+    safe_names = ("nt authority\\system", "builtin\\administrators",
+                  "nt authority\\administrators", "nt service\\trustedinstaller")
+    me_name = _self_name()
+    for p in paths:
+        p = Path(p)
+        if not p.exists():
+            continue
+        # 解析交给 `_acl_entries()`：icacls 首行是「路径 + 第一条 ACE」挤在一起，
+        # 内联按 `:` 切会把路径混进主体名（曾把 `C:\Windows` 判成危险）；
+        # 继承专用项（IO）也已在那边剔除。
+        for name, perms in _acl_entries(p):
+            # 只看**带写权限**的条目。必须按原子集合判：`(RX,WD,AD)` 里没有独立的
+            # `(W)` 但确实可写，用子串 `"(W)"` 判断会漏掉它（第一版就这么漏的）。
+            if not (_perm_atoms(perms) & _PERM_WRITE):
+                continue
+            if name.startswith(safe_names):
+                continue
+            if me_name and name == me_name:
+                continue
+            # 走到这里：这条 Allow 把写权限给了 SYSTEM/Administrators/当前用户之外的
+            # 某个主体 —— 该路径上存在低权限写入者。
+            return True
+    return False
 
 
 def _apply_cmdline(bat: Path | str) -> str:
@@ -542,7 +849,7 @@ def render_apply_bat(
     return text.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
-# ---- 文稿台本地适配 1/3：隐藏黑框 + 干净的子进程环境（上游 v1.4.7 不含，必须保留）----
+# ---- 文稿台本地适配 1/3：隐藏黑框 + 干净的子进程环境（上游不含，必须保留）----
 _PYI_ENV_PREFIXES = ("_PYI_", "PYI_", "PYINSTALLER_", "_MEIPASS")
 
 
@@ -578,7 +885,7 @@ def _write_bat(path: Path, text: str) -> None:
     注（文稿台适配 3/3）：不能直接用 locale.getpreferredencoding()——若进程带
     PYTHONUTF8=1 运行，它返回 utf-8，而 cmd.exe 仍按系统 ANSI 代码页解析批处理，
     中文 exe 名会变成乱码导致 if exist 判定失败并触发回滚。Windows 上优先用
-    GetACP() 得到的系统 ANSI 代码页；取不到时退回上游 v1.4.7 的 locale 逻辑。
+    GetACP() 得到的系统 ANSI 代码页；取不到时退回上游的 locale 逻辑。
     """
     enc = None
     if os.name == "nt":
@@ -818,7 +1125,7 @@ class AutoUpdater:
         source_timeout: float = 5.0,
         check_budget: float = 8.0,
         failure_backoff: int = 600,
-        allow_rollback: bool = False,
+        allow_rollback: bool | None = None,
         channel: str = "stable",
         max_manifest_size: int = _MAX_MANIFEST_BYTES,
         max_download_size: int = _DEFAULT_MAX_EXTRACT_BYTES,
@@ -826,8 +1133,22 @@ class AutoUpdater:
         max_extract_entries: int = _DEFAULT_MAX_EXTRACT_ENTRIES,
         exe_verifier: Callable[[Path], None] | None = None,
         backup_keep_count: int = 3,
-        allow_elevated_install: bool = False,
+        allow_elevated_install: bool | None = None,
+        policy: UpdatePolicy | Mapping[str, str] | str | None = "balanced",
     ) -> None:
+        resolved_policy = resolve_policy(policy)
+        if allow_elevated_install is not None:
+            resolved_policy = replace(
+                resolved_policy,
+                elevated_install="allow" if bool(allow_elevated_install) else "block",
+            )
+        if allow_rollback is not None:
+            resolved_policy = replace(
+                resolved_policy,
+                rollback_guard="allow" if bool(allow_rollback) else "block",
+            )
+        self._policy = resolved_policy
+        self._policy_warnings: list[str] = []
         self.app_name = str(app_name)
         if not _APP_RE.match(self.app_name):
             raise ValueError(
@@ -860,7 +1181,6 @@ class AutoUpdater:
         self.source_timeout = source_timeout
         self.check_budget = check_budget
         self.failure_backoff = max(0, int(failure_backoff))
-        self.allow_rollback = bool(allow_rollback)
         if isinstance(backup_keep_count, bool):
             raise ValueError("backup_keep_count 必须为 1..50 的整数")
         try:
@@ -870,12 +1190,18 @@ class AutoUpdater:
         if keep < 1 or keep > 50:
             raise ValueError("backup_keep_count 必须为 1..50 的整数")
         self.backup_keep_count = keep
-        self.allow_elevated_install = bool(allow_elevated_install)
         self.max_manifest_size = max_manifest_size
         self.max_download_size = max(0, int(max_download_size or 0)) or _DEFAULT_MAX_EXTRACT_BYTES
         self.max_extract_size = max_extract_size
         self.max_extract_entries = max_extract_entries
         self._log = log or (lambda _msg: None)
+        # 替换脚本的 DACL 是否已成功收窄到「SYSTEM + Administrators + 本用户」。
+        # 每次 install() 重新赋值；初始化成 False 是为了让「加固失败」成为默认状态，
+        # 避免漏赋值时被误当成已加固（从宽失败比从严失败危险）。
+        self._bat_hardened = False
+        # 预检阶段发现「进程提权且策略为 warn」时置 True，用于在 `_install()`
+        # 加固之后决定日志口径（加固成功就不再提风险）。
+        self._elevated_pending = False
 
         # 信任链配置：默认必须提供公钥；未签名仅允许显式 allow_unsigned=True（本地测试）
         self.trusted_keys = {}
@@ -939,9 +1265,57 @@ class AutoUpdater:
         self._zip_path: Path | None = None
         self._lock = threading.RLock()
         self._instance_lock: _InstanceLock | None = None
-        self.last_check_status: dict = {"status": "not_checked"}
+        self._last_check_status: dict = {"status": "not_checked"}
 
-    # ------------------------------------------------------------------ 基础
+    # ------------------------------------------------------------------ 策略与基础
+    @property
+    def policy(self) -> UpdatePolicy:
+        return self._policy
+
+    @property
+    def last_check_status(self) -> dict:
+        """最近一次 check() 状态副本；始终附带当前策略告警（含 download/install 阶段）。"""
+        with self._lock:
+            status = dict(self._last_check_status)
+            if self._policy_warnings:
+                status["policy_warnings"] = list(self._policy_warnings)
+            return status
+
+    @last_check_status.setter
+    def last_check_status(self, value: dict) -> None:
+        with self._lock:
+            self._last_check_status = dict(value)
+
+    @property
+    def allow_elevated_install(self) -> bool:
+        """兼容 v1.4.7 属性：block 视为 False，warn/allow 视为 True；赋值映射为 allow/block。"""
+        return self._policy.elevated_install != "block"
+
+    @allow_elevated_install.setter
+    def allow_elevated_install(self, value: bool) -> None:
+        self._policy = replace(self._policy, elevated_install="allow" if bool(value) else "block")
+
+    @property
+    def allow_rollback(self) -> bool:
+        """兼容 v1.4.7 属性：block 视为 False，warn/allow 视为 True；赋值映射为 allow/block。"""
+        return self._policy.rollback_guard != "block"
+
+    @allow_rollback.setter
+    def allow_rollback(self, value: bool) -> None:
+        self._policy = replace(self._policy, rollback_guard="allow" if bool(value) else "block")
+
+    def _warn_policy(self, rule: str, message: str) -> None:
+        line = f"[policy][warn] {rule}: {message}"
+        self._policy_warnings.append(line)
+        self._emit(line)
+
+    def _set_check_status(self, status: dict) -> None:
+        self.last_check_status = status
+
+    def get_policy_warnings(self) -> list[str]:
+        with self._lock:
+            return list(self._policy_warnings)
+
     def _emit(self, msg: str) -> None:
         """日志回调隔离：回调自身抛异常不影响更新流程。"""
         try:
@@ -1168,6 +1542,7 @@ class AutoUpdater:
             # 任何一次 check 都不应让“上一次成功但尚未重新确认”的旧 manifest 残留：
             # 非更新结果（节流/退避/全部失败/无新版本）统一清空，download() 必须基于本次确认的 manifest
             self._manifest = None
+            self._policy_warnings = []
             state = self._load_state()
             now = time.time()
             if not force:
@@ -1178,8 +1553,8 @@ class AutoUpdater:
                 delta = now - last
                 # 只有 0 <= delta < interval 才节流；时间回拨（delta < 0）时重新检查而不是长期跳过
                 if 0 <= delta < self.check_interval:
-                    self.last_check_status = {"status": "throttled", "at": now, "current": self.current_version,
-                                              "reason": f"距上次检查不足 {self.check_interval}s"}
+                    self._set_check_status({"status": "throttled", "at": now, "current": self.current_version,
+                                            "reason": f"距上次检查不足 {self.check_interval}s"})
                     return None
                 try:
                     failed_at = float(state.get("last_failure", 0) or 0)
@@ -1196,8 +1571,8 @@ class AutoUpdater:
                         )
                         state["backoff_logged"] = failed_at
                         self._save_state(state)
-                    self.last_check_status = {"status": "backoff", "at": now, "current": self.current_version,
-                                              "reason": "上次检查失败，处于退避窗口"}
+                    self._set_check_status({"status": "backoff", "at": now, "current": self.current_version,
+                                            "reason": "上次检查失败，处于退避窗口"})
                     return None
 
             pref = state.get("preferred_index")
@@ -1254,6 +1629,7 @@ class AutoUpdater:
             except (TypeError, ValueError):
                 seen_pub = None
             rejected_rollback = 0
+            guard_mode = self.policy.rollback_guard
             for idx in order:  # 按探测顺序（而非完成顺序）处理，结果确定
                 source = self.manifest_urls[idx]
                 if idx in probed:
@@ -1264,28 +1640,42 @@ class AutoUpdater:
                     self._emit(f"[update] 更新源不可用: {_redact(source)} ({err})")
                     continue
                 ver = parse_version(manifest["version"])
-                if not self.allow_rollback and installed_base is not None and ver < installed_base:
-                    rejected_rollback += 1
-                    self._emit(
-                        f"[update] 拒绝疑似回滚 manifest: {_redact(source)} version={manifest['version']} "
-                        f"< 已安装版本 installed_version={state.get('installed_version')}"
-                        "（人工应急可设 allow_rollback=True，或 reset_rollback_state()）"
-                    )
-                    continue
+                if installed_base is not None and ver < installed_base:
+                    if guard_mode == "block":
+                        rejected_rollback += 1
+                        self._emit(
+                            f"[update] 拒绝疑似回滚 manifest: {_redact(source)} version={manifest['version']} "
+                            f"< 已安装版本 installed_version={state.get('installed_version')}"
+                            "（人工应急可设 allow_rollback=True，或 reset_rollback_state()）"
+                        )
+                        continue
+                    if guard_mode == "warn":
+                        self._warn_policy(
+                            "rollback_guard",
+                            f"接受疑似回滚候选 manifest：version={manifest['version']}，"
+                            f"已安装水位={state.get('installed_version') or '-'}（按当前策略继续）",
+                        )
                 pub_raw = manifest.get("published_at")
-                if not self.allow_rollback and pub_raw and installed_pub:
+                if pub_raw and installed_pub and guard_mode != "allow":
                     try:
                         pub_ts = _parse_utc_timestamp(pub_raw, "published_at")
                     except UpdateError:
                         pub_ts = None
                     if pub_ts is not None and pub_ts < installed_pub:
-                        rejected_rollback += 1
-                        self._emit(
-                            f"[update] 拒绝 published_at 回退的 manifest: {_redact(source)} {pub_raw} "
-                            f"< 已安装 published_at={state.get('installed_published_at')}（allow_rollback=True 可放行）"
-                        )
-                        continue
-                if pub_raw and seen_pub and not self.allow_rollback:
+                        if guard_mode == "block":
+                            rejected_rollback += 1
+                            self._emit(
+                                f"[update] 拒绝 published_at 回退的 manifest: {_redact(source)} {pub_raw} "
+                                f"< 已安装 published_at={state.get('installed_published_at')}（allow_rollback=True 可放行）"
+                            )
+                            continue
+                        if guard_mode == "warn":
+                            self._warn_policy(
+                                "rollback_guard",
+                                f"接受 published_at 回退候选 manifest：{pub_raw} "
+                                f"< 已安装 published_at={state.get('installed_published_at')}（按当前策略继续）",
+                            )
+                if pub_raw and seen_pub and guard_mode != "allow":
                     try:
                         pub_ts = _parse_utc_timestamp(pub_raw, "published_at")
                         if pub_ts is not None and pub_ts < seen_pub:
@@ -1303,9 +1693,9 @@ class AutoUpdater:
 
             if best is None or best_idx is None:
                 if rejected_rollback:
-                    self.last_check_status = {"status": "rollback_blocked", "at": now,
-                                              "current": self.current_version,
-                                              "reason": "所有可用 manifest 均被抗回滚拒绝"}
+                    self._set_check_status({"status": "rollback_blocked", "at": now,
+                                            "current": self.current_version,
+                                            "reason": "所有可用 manifest 均被抗回滚拒绝"})
                     self._emit("[update] 所有可用 manifest 均被抗回滚拒绝，未更新（如需放行请显式 allow_rollback=True 或 reset_rollback_state）")
                     self._save_state(state)
                     return None
@@ -1313,8 +1703,8 @@ class AutoUpdater:
                 state["last_failure"] = now
                 state.pop("backoff_logged", None)
                 self._save_state(state)
-                self.last_check_status = {"status": "failed", "at": now, "current": self.current_version,
-                                          "reason": "所有更新源都不可用"}
+                self._set_check_status({"status": "failed", "at": now, "current": self.current_version,
+                                        "reason": "所有更新源都不可用"})
                 return None
 
             ver, manifest = best
@@ -1351,8 +1741,8 @@ class AutoUpdater:
             self._save_state(state)
 
             if not is_newer:
-                self.last_check_status = {"status": "up_to_date", "at": now, "current": self.current_version,
-                                          "latest": manifest["version"]}
+                self._set_check_status({"status": "up_to_date", "at": now, "current": self.current_version,
+                                        "latest": manifest["version"]})
                 return None
 
             # 防循环兜底：上次已成功替换到目标版本，但当前进程仍自报旧版本 -> 拒绝再次安装
@@ -1362,9 +1752,9 @@ class AutoUpdater:
                     "已停止自动更新。请重新安装应用，或编辑状态文件 "
                     f"{self.state_file} 中的 last_install / installed_version 字段后重试（注意确认实际安装目录与版本）"
                 )
-                self.last_check_status = {"status": "install_not_effective", "at": now,
-                                          "current": self.current_version, "latest": manifest["version"],
-                                          "reason": "上次安装成功但当前进程版本未变化"}
+                self._set_check_status({"status": "install_not_effective", "at": now,
+                                        "current": self.current_version, "latest": manifest["version"],
+                                        "reason": "上次安装成功但当前进程版本未变化"})
                 return None
 
             min_version = manifest.get("min_version")
@@ -1373,8 +1763,8 @@ class AutoUpdater:
             manifest["source"] = _redact(source)
             self._manifest = manifest
             self._manifest_base = source  # 相对 url 按提供该 manifest 的源解析
-            self.last_check_status = {"status": "update", "at": now, "current": self.current_version,
-                                      "latest": manifest["version"], "source": _redact(source)}
+            self._set_check_status({"status": "update", "at": now, "current": self.current_version,
+                                    "latest": manifest["version"], "source": _redact(source)})
             return manifest
 
     # ------------------------------------------------------------------ 下载
@@ -1397,23 +1787,37 @@ class AutoUpdater:
             pass
         if ver_tuple <= self._version_tuple:
             raise UpdateError(f"目标版本 {version} 不高于当前版本 {self.current_version}，拒绝下载")
-        if not self.allow_rollback and ver_tuple < baseline:
-            raise UpdateError(
-                f"目标版本 {version} 低于已安装/当前水位 {baseline}，拒绝疑似回滚下载（人工应急可设 allow_rollback=True）"
-            )
+        guard_mode = self.policy.rollback_guard
+        if ver_tuple < baseline:
+            if guard_mode == "block":
+                raise UpdateError(
+                    f"目标版本 {version} 低于已安装/当前水位 {baseline}，拒绝疑似回滚下载（人工应急可设 allow_rollback=True）"
+                )
+            if guard_mode == "warn":
+                self._warn_policy(
+                    "rollback_guard",
+                    f"目标版本 {version} 低于已安装水位 {installed_version or baseline}，"
+                    "按当前策略继续下载（复核阶段）",
+                )
         if m.get("expires") is not None:
             exp_ts = _parse_utc_timestamp(m["expires"], "expires")
             if exp_ts <= time.time():
                 raise UpdateError(f"manifest 已过期（expires={m['expires']}），拒绝下载")
         pub_raw = m.get("published_at")
-        if pub_raw and not self.allow_rollback:
+        if pub_raw and guard_mode != "allow":
             try:
                 installed_pub = float(state.get("installed_published_at") or 0) or None
             except (TypeError, ValueError):
                 installed_pub = None
             pub_ts = _parse_utc_timestamp(pub_raw, "published_at")
             if installed_pub and pub_ts < installed_pub:
-                raise UpdateError("manifest 的 published_at 早于已安装版本发布时间，拒绝疑似回滚下载")
+                if guard_mode == "block":
+                    raise UpdateError("manifest 的 published_at 早于已安装版本发布时间，拒绝疑似回滚下载")
+                self._warn_policy(
+                    "rollback_guard",
+                    f"manifest 的 published_at 早于已安装版本发布时间（{pub_raw} < "
+                    f"{state.get('installed_published_at')}），按当前策略继续下载（复核阶段）",
+                )
         sha = m.get("sha256")
         if not isinstance(sha, str) or not _SHA256_RE.match(sha.strip().lower()):
             raise UpdateError("manifest 缺少合法的 sha256，拒绝下载")
@@ -1693,6 +2097,18 @@ class AutoUpdater:
             pass
         return removed
 
+    def _has_lowpriv_writer(self) -> bool:
+        """更新链路上是否存在「低权限也能写」的授权（提权链是否成立）。
+
+        注意调用时机：本方法在**写出替换脚本之后**（加固失败时）被调用，用于决定
+        是否拒绝。它只是「兜底判据」——真正消除风险的是 `_harden_apply_bat`。
+        """
+        try:
+            return _has_untrusted_writer([self.work_dir, self.work_dir.parent])
+        except Exception:
+            # 判断不了就从宽：真正要被执行的那个脚本由 _harden_apply_bat 兜着
+            return False
+
     def _active_apply_locks(self, max_age: float = 24 * 3600) -> list[Path]:
         """返回 work_dir 中 24h 内仍活动的 apply_update_*.lock（bat 替换脚本运行标记）。"""
         active: list[Path] = []
@@ -1738,12 +2154,29 @@ class AutoUpdater:
                     )
         if not getattr(sys, "frozen", False):
             raise UpdateError("install() 仅支持 PyInstaller 打包后的 frozen exe；开发态 python 运行禁止覆盖环境")
-        if _is_process_elevated() and not self.allow_elevated_install:
-            raise UpdateError(
-                "检测到当前进程以管理员权限运行，拒绝执行自更新（更新工作目录位于用户可写目录，"
-                "存在本地提权/脚本劫持风险）；请以普通用户运行，或仅在自行确保工作目录 ACL 仅当前用户可写时"
-                "显式传入 allow_elevated_install=True"
-            )
+        if _is_process_elevated():
+            elevated_mode = self.policy.elevated_install
+            if elevated_mode == "block":
+                # strict 预设：保持上游 v1.4.7 的硬拒绝口径（安全敏感/企业管控场景）。
+                raise UpdateError(
+                    "检测到当前进程以管理员权限运行，拒绝执行自更新（更新工作目录位于用户可写目录，"
+                    "存在本地提权/脚本劫持风险）；请以普通用户运行，或仅在自行确保工作目录 ACL 仅当前用户可写时"
+                    "显式传入 allow_elevated_install=True（policy=strict 时本项为硬拒绝）"
+                )
+            if elevated_mode == "warn":
+                # balanced（默认）：这里**只做记录，不告警**。上游是「先告警再照旧放行」，
+                # 等于容忍风险；文稿台的做法是把风险真正消除掉 —— 替换脚本写出后立刻由
+                # `_harden_apply_bat()` 收窄 DACL，成功后提权链已断，那时再告警纯属噪音。
+                # 真正的判定点在 `_install()` 里加固之后：
+                #   加固成功            → 不告警，直接放行（风险已消除）
+                #   加固失败 + 有低权限写入者 → 拒绝
+                #   加固失败 + 实测无写入者   → 记录说明后放行
+                self._elevated_pending = True
+                self._log("[update] 提权运行；替换脚本写出后将收窄 ACL 以消除脚本劫持风险")
+            elif elevated_mode == "allow":
+                # 显式 allow：调用方已声明接受该风险，只留一条记录便于排障。
+                self._elevated_pending = True
+                self._log("[update] 提权运行（policy=allow，已显式允许 elevated 自更新）")
         staging_resolved = staging.resolve()
         staging_root = (self.work_dir / "staging").resolve()
         if staging_resolved != staging_root and staging_root not in staging_resolved.parents:
@@ -1762,9 +2195,18 @@ class AutoUpdater:
                 continue
             base_norm = os.path.normcase(str(Path(base).resolve()))
             if app_norm == base_norm or app_norm.startswith(base_norm + os.sep):
-                raise UpdateError(
-                    f"安装目录 {app_dir} 位于受保护目录 {base}，无法自更新；请安装到 %LOCALAPPDATA%\\Programs\\<App>"
-                )
+                protected_mode = self.policy.protected_install_dir
+                if protected_mode == "block":
+                    raise UpdateError(
+                        f"安装目录 {app_dir} 位于受保护目录 {base}，无法自更新；请安装到 %LOCALAPPDATA%\\Programs\\<App>"
+                    )
+                if protected_mode == "warn":
+                    self._warn_policy(
+                        "protected_install_dir",
+                        f"安装目录 {app_dir} 位于受保护目录 {base}，按当前策略继续，"
+                        "后续由可写性及磁盘检查决定",
+                    )
+                break
         # 可写性实测：提前失败，避免退出主程序后才发现
         try:
             fd, probe = tempfile.mkstemp(prefix=".update_write_test_", dir=str(app_dir))
@@ -1817,23 +2259,40 @@ class AutoUpdater:
                 exp_ts = _parse_utc_timestamp(manifest["expires"], "expires")
                 if exp_ts <= time.time():
                     raise UpdateError(f"manifest 已过期（expires={manifest['expires']}），拒绝安装")
-            if not self.allow_rollback:
+            guard_mode = self.policy.rollback_guard
+            if guard_mode != "allow":
                 installed_version = state.get("installed_version")
                 if installed_version:
                     try:
-                        if ver_tuple < parse_version(str(installed_version)):
+                        below_watermark = ver_tuple < parse_version(str(installed_version))
+                    except Exception:
+                        below_watermark = False
+                    if below_watermark:
+                        if guard_mode == "block":
                             raise UpdateError(
                                 f"目标版本 {version} 低于已安装水位 {installed_version}，拒绝疑似回滚安装"
                             )
-                    except UpdateError:
-                        raise
-                    except Exception:
-                        pass
-                installed_pub = float(state.get("installed_published_at") or 0) or None
+                        if guard_mode == "warn":
+                            self._warn_policy(
+                                "rollback_guard",
+                                f"目标版本 {version} 低于已安装水位 {installed_version}，"
+                                "按当前策略继续安装（复核阶段）",
+                            )
+                try:
+                    installed_pub = float(state.get("installed_published_at") or 0) or None
+                except (TypeError, ValueError):
+                    installed_pub = None
                 if manifest.get("published_at") and installed_pub:
                     pub_ts = _parse_utc_timestamp(manifest["published_at"], "published_at")
                     if pub_ts < installed_pub:
-                        raise UpdateError("manifest 的 published_at 早于已安装版本发布时间，拒绝疑似回滚安装")
+                        if guard_mode == "block":
+                            raise UpdateError("manifest 的 published_at 早于已安装版本发布时间，拒绝疑似回滚安装")
+                        if guard_mode == "warn":
+                            self._warn_policy(
+                                "rollback_guard",
+                                f"manifest 的 published_at 早于已安装版本发布时间（{manifest.get('published_at')} < "
+                                f"{state.get('installed_published_at')}），按当前策略继续安装（复核阶段）",
+                            )
             self.work_dir.mkdir(parents=True, exist_ok=True)
             stamp = f"{int(time.time())}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
             bat = self.work_dir / f"apply_update_{stamp}.bat"
@@ -1870,6 +2329,42 @@ class AutoUpdater:
                         to_version=version,
                     ),
                 )
+
+                # 写完立刻收窄 DACL：这个 .bat 马上会被（可能 elevated 的）cmd 执行，
+                # 若它可被低权限进程改写就是提权入口。加固成功 → 提权链已断，
+                # 比「告警后照旧放行」实质得多（见 `_harden_apply_bat` 的说明）。
+                self._bat_hardened = _harden_apply_bat(bat, log=self._log)
+                elevated_now = _is_process_elevated()
+                if self._bat_hardened:
+                    if self._elevated_pending or elevated_now:
+                        self._log("[update] 替换脚本 ACL 已收窄，提权场景下脚本劫持风险已消除")
+                elif self._elevated_pending or elevated_now:
+                    mode = self.policy.elevated_install
+                    if mode == "allow":
+                        # 显式 allow（旧参数 allow_elevated_install=True 或 policy 指定）
+                        # → 用户/构建方已明确接受该风险，只记一条日志。
+                        self._log("[update] 提权运行且替换脚本 ACL 未收窄，"
+                                  "按 allow 策略继续（已显式允许 elevated 自更新）")
+                    elif mode == "block":
+                        # 正常情况下 `_check_install_preconditions()` 已经拦掉，走不到这里；
+                        # 保留是为了防止将来有人只调 `_install()` 时绕过预检。
+                        raise UpdateError(
+                            "检测到当前进程以管理员权限运行，拒绝执行自更新（policy=strict）"
+                        )
+                    elif self._has_lowpriv_writer():
+                        # balanced 的兜底判据：加固失败 + 实测确有低权限写入者 = 真风险。
+                        raise UpdateError(
+                            "检测到当前进程以管理员权限运行，且更新工作目录存在低权限写入者"
+                            "（ACL 允许 Everyone/Users 之类的主体写入），同时未能收窄替换脚本的"
+                            "访问控制，存在本地提权/脚本劫持风险，拒绝执行自更新。"
+                            "请把更新工作目录 %s 的 ACL 收窄到仅 Administrators 与当前用户后再试"
+                            % self.work_dir
+                        )
+                    else:
+                        # 加固失败但没有低权限写入者：脚本所在目录本来就只有
+                        # SYSTEM/Administrators/本用户可写，不存在能改写它的人。
+                        self._log("[update] 提权运行；替换脚本 ACL 收窄未成功，"
+                                  "但工作目录经实测无低权限写入者，继续安装")
 
                 # 文稿台适配 2/3：只用 CREATE_NO_WINDOW + SW_HIDE，不与 DETACHED_PROCESS
                 # 混用（两者同用会让 robocopy / ping 弹出可见命令行窗口，迭代12 实测修复）。
@@ -2062,8 +2557,8 @@ class AutoUpdater:
         return removed
 
     def get_last_check_status(self) -> dict:
-        """返回最近一次 check() 的结构化状态：update/up_to_date/failed/rollback_blocked/backoff/throttled/install_not_effective。"""
-        return dict(self.last_check_status)
+        """返回最近一次 check() 的结构化状态副本（策略告警非空时附 policy_warnings）。"""
+        return self.last_check_status
 
     def cleanup(self) -> None:
         """清理上一轮更新残留（建议每次启动时调用一次，整体容错不抛异常）。
