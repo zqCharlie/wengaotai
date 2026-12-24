@@ -19,17 +19,33 @@ from html.parser import HTMLParser
 
 import tkinter as tk
 
+from . import gw_ui as UI          # ThinBar：原生 tk.Scrollbar 在深色主题下是浅灰条
+
 BLOCK_TAGS = {"h1", "h2", "h3", "p", "li", "figcaption",
               "section", "tr", "figure", "footer", "table"}
 
-INK = "#1f2329"
-MUTED = "#5f6874"
-FAINT = "#8b93a0"
-HAIR = "#e6e8ec"
-SEAL = "#8f2026"
-SEAL_SOFT = "#fbf1f1"
-PAPER = "#ffffff"
-SIDE = "#f6f7f9"
+# S01（质检报告第8章）：手册原来是 8 个写死的浅色常量 + 28 处十六进制色，
+# 深色/高对比主题下打开是一整块浅色窗口，和主界面完全割裂。
+# 现在全部改成从 App 的色表 pal 取；模块级只保留这组「兜底色」，
+# 仅在调用方没给 pal 时用于兜底（正常路径不会用到）。
+_FALLBACK = {
+    "text": "#1f2329", "text_muted": "#5f6874", "text_faint": "#8b93a0",
+    "line": "#e6e8ec", "accent": "#8f2026", "accent_soft": "#fbf1f1",
+    "surface": "#ffffff", "surface2": "#f6f7f9", "field": "#f1f2f4",
+    "line_strong": "#dfe3e8", "ok_soft": "#ebf8f1", "warn_soft": "#fff6e2",
+    "danger_soft": "#fdf1f1", "info_soft": "#eef3ff",
+    "on_accent": "#ffffff", "selection": "#f1d7d7",
+}
+
+
+def _pal_of(app):
+    """取当前主题色表；pal 缺键时用兜底色补齐（手册不因缺一个键就报错）。"""
+    pal = dict(_FALLBACK)
+    try:
+        pal.update(app._pal() or {})
+    except Exception:
+        pass
+    return pal
 
 
 class _ManualParser(HTMLParser):
@@ -235,6 +251,12 @@ def build(app, win, html_path, show_var=None):
     items, chapters = parse(html_path)
     p = app.px
     fam = app.ui_family
+    pal = _pal_of(app)
+    # 正文页背景必须用 surface 而不是 paper —— paper 恒为白纸色（给文档预览用），
+    # 在深色主题下会把正文区留成一块白。这是 S01 的关键一条。
+    PAPER, SIDE = pal["surface"], pal["surface2"]
+    INK, MUTED, FAINT = pal["text"], pal["text_muted"], pal["text_faint"]
+    HAIR, SEAL, SEAL_SOFT = pal["line"], pal["accent"], pal["accent_soft"]
     body = tk.Frame(win, bg=PAPER)
     body.pack(fill="both", expand=True)
 
@@ -243,7 +265,8 @@ def build(app, win, html_path, show_var=None):
     head.pack(side="top", fill="x")
     head.pack_propagate(False)
     tk.Label(head, text="文稿台 · 用户手册", font=(fam, 15, "bold"),
-             fg="#ffffff", bg=SEAL).pack(side="left", padx=(p(18), p(4)), pady=p(4))
+             fg=pal["on_accent"], bg=SEAL).pack(side="left", padx=(p(18), p(4)),
+                                                pady=p(4))
 
     # 迭代13：去掉头部「在线阅读」入口（手册只做软件内阅读，不引导外部打开）
     def toggle_max(_e=None):
@@ -256,18 +279,26 @@ def build(app, win, html_path, show_var=None):
             pass
         return "break"
 
-    # 头部右侧的「最大化 / 还原」：系统标题栏也恢复了三颗按钮，这里再给一处明显入口
-    max_lbl = tk.Label(head, text="最大化 ⤢", font=app.f_ui_xs, fg="#f4d9d9",
-                       bg=SEAL, cursor="hand2", padx=p(12), pady=p(4))
-    max_lbl.pack(side="right", padx=(0, p(10)))
-    max_lbl.bind("<Button-1>", toggle_max)
+    # S06：头部右侧的「最大化 / 还原」改走统一图标按钮（不再用 「最大化 ⤢」文字）。
+    # 符号字在不同字体/DPI 下粗细与基线都不一致，还可能缺字形出豆腐块；
+    # IconButton 用 24 网格路径画，热区固定，三档尺寸对得齐。
+    # 图标方向随窗口状态切换，Tooltip 同步换字——与规则/校验/设置窗完全同一套。
+    zoom_btn = app.icon_btn(head, "maximize", toggle_max, size="s",
+                            tip="最大化窗口（F11）", surface=SEAL,
+                            fg=pal["on_accent"],
+                            active_bg=pal["accent_hover"])
+    zoom_btn.pack(side="right", padx=(0, p(10)))
+    # 挂到窗口上：外部（测试、S06 统一审计）要能查到这颗按钮并读它当前图标
+    win._zoom_btn = zoom_btn
 
     def _sync_max_btn(_e=None):
         try:
-            if not max_lbl.winfo_exists():
+            if not zoom_btn.winfo_exists():
                 return
             zoomed = (win.state() == "zoomed")
-            max_lbl.configure(text=("还原 ⤡" if zoomed else "最大化 ⤢"))
+            want = "restore" if zoomed else "maximize"
+            if zoom_btn.icon() != want:
+                zoom_btn.set_icon(want, "还原窗口（F11）" if zoomed else "最大化窗口（F11）")
         except Exception:
             pass
     try:
@@ -280,6 +311,9 @@ def build(app, win, html_path, show_var=None):
     mid.pack(fill="both", expand=True)
 
     # ---------------------------------------------------------------- 左侧目录
+    # S08：14 章标签原来直接 pack 在普通 Frame 里，没有滚动容器——
+    # 窗口缩到最小、系统字体偏大或标题变长时，底部章节会被裁掉且无法滚动。
+    # 现在用 Canvas + 内嵌 Frame + ThinBar 包住，随 <Configure> 更新 scrollregion。
     nav_w = p(188)
     nav = tk.Frame(mid, bg=SIDE, width=nav_w)
     nav.pack(side="left", fill="y")
@@ -287,8 +321,30 @@ def build(app, win, html_path, show_var=None):
     tk.Label(nav, text="目录", font=app.f_ui_bs, fg=FAINT, bg=SIDE,
              anchor="w").pack(fill="x", padx=p(16), pady=(p(12), p(6)))
     tk.Frame(nav, bg=HAIR, height=1).pack(fill="x")
-    nav_list = tk.Frame(nav, bg=SIDE)
-    nav_list.pack(fill="both", expand=True, pady=(p(4), 0))
+
+    nav_body = tk.Frame(nav, bg=SIDE)
+    nav_body.pack(fill="both", expand=True, pady=(p(4), 0))
+    nav_cv = tk.Canvas(nav_body, bg=SIDE, highlightthickness=0, bd=0,
+                       width=nav_w, height=1)
+    nav_bar = UI.ThinBar(nav_body, command=nav_cv.yview, orient="vertical",
+                         pal=pal, px=p, grow=False, height=1, bg=SIDE)
+    nav_cv.configure(yscrollcommand=nav_bar.set)
+    nav_bar.pack(side="right", fill="y")
+    nav_cv.pack(side="left", fill="both", expand=True)
+    nav_list = tk.Frame(nav_cv, bg=SIDE)
+    _nav_win = nav_cv.create_window(0, 0, window=nav_list, anchor="nw")
+
+    def _nav_configure(_e=None):
+        try:
+            need = nav_list.winfo_reqwidth()
+            nav_cv.configure(scrollregion=(0, 0, need, nav_list.winfo_reqheight()))
+            # 内容窄于画布时把内嵌窗拉到画布宽（标签 fill="x" 才铺满）
+            w = max(nav_cv.winfo_width(), need)
+            nav_cv.itemconfigure(_nav_win, width=w)
+        except Exception:
+            pass
+    nav_list.bind("<Configure>", _nav_configure)
+    nav_cv.bind("<Configure>", _nav_configure)
 
     # ---------------------------------------------------------------- 右侧正文
     right = tk.Frame(mid, bg=PAPER)
@@ -296,41 +352,44 @@ def build(app, win, html_path, show_var=None):
     txt = tk.Text(right, wrap="word", bg=PAPER, fg=INK, bd=0,
                   highlightthickness=0, padx=p(26), pady=p(18), cursor="arrow",
                   font=(fam, 11), spacing1=3, spacing3=8, insertwidth=0,
-                  selectbackground="#f1d7d7", selectforeground=INK)
+                  selectbackground=pal["selection"], selectforeground=INK)
     def _on_scrollbar(*args):
         txt.yview(*args)
         _schedule_sync()
 
-    sb = tk.Scrollbar(right, orient="vertical", command=_on_scrollbar,
-                      width=p(12), bg="#f1f2f4", troughcolor=PAPER,
-                      relief="flat", bd=0, activebackground="#c9ced6")
+    # S01：原生 tk.Scrollbar 在深色/高对比主题下是浅灰槽 + 系统箭头，跟内容区割裂；
+    # 换成全局统一的 ThinBar（随主题取色、悬停变色，grow=False 不改宽避免内容重排）
+    sb = UI.ThinBar(right, command=_on_scrollbar, orient="vertical",
+                    pal=pal, px=p, grow=False, height=1, bg=PAPER)
     txt.configure(yscrollcommand=sb.set)
     sb.pack(side="right", fill="y")
     txt.pack(side="left", fill="both", expand=True)
 
     # ---------------------------------------------------------------- 文字样式
+    # 全部颜色走 pal；提示块底色用 S11 新增的柔和令牌（ok_soft/warn_soft/info_soft），
+    # 它们由「表面色 + 语义色」按当前主题插值而来，并保证块上的正文 ≥4.5:1。
     txt.tag_configure("h1", font=(fam, 17, "bold"), foreground=INK,
                       spacing1=8, spacing3=12)
     txt.tag_configure("h2", font=(fam, 15, "bold"), foreground=SEAL,
                       spacing1=22, spacing3=10)
     txt.tag_configure("h3", font=(fam, 12, "bold"), foreground=INK,
                       spacing1=14, spacing3=4)
-    txt.tag_configure("p", font=(fam, 11), foreground="#2b3038",
+    txt.tag_configure("p", font=(fam, 11), foreground=INK,
                       lmargin1=2, lmargin2=2, rmargin=2)
-    txt.tag_configure("li", font=(fam, 11), foreground="#2b3038",
+    txt.tag_configure("li", font=(fam, 11), foreground=INK,
                       lmargin1=18, lmargin2=34, rmargin=2)
     txt.tag_configure("cap", font=(fam, 10), foreground=MUTED,
-                      background="#fafbfc", spacing1=2, spacing3=12,
+                      background=SIDE, spacing1=2, spacing3=12,
                       lmargin1=14, lmargin2=14, rmargin=14)
-    txt.tag_configure("tip", font=(fam, 11), foreground="#25324a",
-                      background="#eef3ff", lmargin1=14, lmargin2=14, rmargin=14,
-                      spacing1=8, spacing3=8)
-    txt.tag_configure("warn", font=(fam, 11), foreground="#5b4310",
-                      background="#fff6e2", lmargin1=14, lmargin2=14, rmargin=14,
-                      spacing1=8, spacing3=8)
-    txt.tag_configure("ok", font=(fam, 11), foreground="#145c3a",
-                      background="#ebf8f1", lmargin1=14, lmargin2=14, rmargin=14,
-                      spacing1=8, spacing3=8)
+    txt.tag_configure("tip", font=(fam, 11), foreground=INK,
+                      background=pal["info_soft"], lmargin1=14, lmargin2=14,
+                      rmargin=14, spacing1=8, spacing3=8)
+    txt.tag_configure("warn", font=(fam, 11), foreground=INK,
+                      background=pal["warn_soft"], lmargin1=14, lmargin2=14,
+                      rmargin=14, spacing1=8, spacing3=8)
+    txt.tag_configure("ok", font=(fam, 11), foreground=INK,
+                      background=pal["ok_soft"], lmargin1=14, lmargin2=14,
+                      rmargin=14, spacing1=8, spacing3=8)
     txt.tag_configure("fig", justify="center", spacing1=6, spacing3=2)
 
     # ---------------------------------------------------------------- 内容渲染
@@ -351,17 +410,19 @@ def build(app, win, html_path, show_var=None):
         for c in range(ncol):
             longest = max(len(re.sub(r"\s+", "", r[1][c])) for r in norm)
             weights.append(max(5, min(30, longest)))
-        wrap = tk.Frame(txt, bg=PAPER)
-        box = tk.Frame(wrap, bg="#dfe3e8")
+        wrap = tk.Frame(txt, bg=pal["line_strong"])
+        box = tk.Frame(wrap, bg=pal["line_strong"])
         box.pack(fill="x", padx=p(14), pady=p(8))
         labels = []
         for r, (is_h, cells) in enumerate(norm):
             for c, val in enumerate(cells):
                 if is_h:
-                    bg, fg, fnt = "#f6efef", SEAL, (fam, 10, "bold")
+                    # 表头：accent_soft 底 + 强调色字（原来是写死的淡红）
+                    bg, fg, fnt = pal["accent_soft"], SEAL, (fam, 10, "bold")
                 else:
-                    bg = "#fbfcfd" if r % 2 == 1 else PAPER
-                    fg, fnt = "#333a44", (fam, 10)
+                    # 斑马行：奇数行退到 surface2，偶数行用 surface
+                    bg = SIDE if r % 2 == 1 else PAPER
+                    fg, fnt = INK, (fam, 10)
                 lab = tk.Label(box, text=val, font=fnt, fg=fg, bg=bg,
                                anchor="nw", justify="left",
                                padx=p(10), pady=p(7))
@@ -382,7 +443,7 @@ def build(app, win, html_path, show_var=None):
             return
         idx = len(images)
         images.append(im)
-        wrap = tk.Frame(txt, bg="#dfe3e8")
+        wrap = tk.Frame(txt, bg=pal["line_strong"])
         inner = tk.Frame(wrap, bg=PAPER)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         lab = tk.Label(inner, image=im, bg=PAPER, bd=0)
@@ -504,17 +565,48 @@ def build(app, win, html_path, show_var=None):
         except Exception:
             return None
 
-    def _paint_active(active):
+    def _paint_active(active, scroll_into_view=True):
         for aa, ll in nav_rows:
             on = (aa == active)
             try:
                 ll.configure(bg=SEAL_SOFT if on else SIDE,
-                             fg="#a3262b" if on else MUTED,
+                             fg=SEAL if on else MUTED,
                              font=(fam, app.f_ui_xs[1], "bold") if on
                              else app.f_ui_xs)
             except Exception:
                 pass
         state["active"] = active
+        # S08：高亮章可能落在目录可视区外（窗口小、章节多时），必须滚进来，
+        # 否则用户点正文滚动后看不到「我现在在第几章」。
+        if scroll_into_view:
+            _nav_ensure_visible(active)
+
+    def _nav_ensure_visible(anchor):
+        """把某章的目录项滚进左侧可视区（只纵向滚动，不动正文）。"""
+        for aa, ll in nav_rows:
+            if aa != anchor:
+                continue
+            try:
+                nav_cv.update_idletasks()
+                total = float(nav_list.winfo_reqheight() or 0)
+                view_h = float(nav_cv.winfo_height() or 0)
+                if total <= view_h or view_h <= 1:
+                    return
+                y = float(ll.winfo_y())
+                ph = float(ll.winfo_height() or 1)
+                top = float(nav_cv.canvasy(0))
+                frac = float(nav_cv.yview()[0])
+                px_top = frac * total
+                # 已在可视区内就不动，避免滚动时目录来回跳
+                if px_top <= y and (y + ph) <= (px_top + view_h):
+                    return
+                if y < px_top:
+                    nav_cv.yview_moveto(max(0.0, y / total))
+                else:
+                    nav_cv.yview_moveto(max(0.0, (y + ph - view_h) / total))
+            except Exception:
+                pass
+            return
 
     def _sync_active(_e=None):
         if not chapters or not nav_rows:

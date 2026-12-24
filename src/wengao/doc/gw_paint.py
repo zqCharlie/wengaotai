@@ -491,6 +491,17 @@ def page_count(docx_path):
 # ------------------------------------------------------------------ 画图
 _font_cache = {}
 
+# O17：字体对象的组合数天然有限（十几款字 × 几个字号 × 粗体），
+# 但预览里字号会随缩放变，组合能上千。给个硬上限，超了整批清。
+# 字体对象本身很轻，清空的代价只是重新 truetype() 几次，比无限留着划算。
+FONT_CACHE_MAX = 512
+_font_evictions = 0
+
+
+def font_cache_stats():
+    return {"条目": len(_font_cache), "上限": FONT_CACHE_MAX,
+            "清空次数": _font_evictions}
+
 
 # 非 Windows 上的回退字形：没有仿宋就用宋体，没有黑体就用无衬线。
 # 预览只是"看个大概"，字形可以替，缺字不能替——缺字出来是一片方块。
@@ -537,6 +548,7 @@ def _font_file(face):
 
 
 def _pil_font(face, size_pt, bold, px_per_mm):
+    global _font_evictions
     size_px = max(6, int(round(size_pt * MM_PER_PT * px_per_mm)))
     key = (face, size_px, bool(bold))
     if key in _font_cache:
@@ -551,6 +563,9 @@ def _pil_font(face, size_pt, bold, px_per_mm):
             font = None
     if font is None:
         font = ImageFont.load_default()
+    if len(_font_cache) >= FONT_CACHE_MAX:      # O17：到顶整批清
+        _font_cache.clear()
+        _font_evictions += 1
     _font_cache[key] = font
     return font
 

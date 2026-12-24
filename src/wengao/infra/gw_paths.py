@@ -16,6 +16,7 @@
 import os
 import shutil
 import sys
+import time
 
 APP_NAME = "文稿台"
 _OVERRIDE_NAME = "文稿台数据目录.txt"
@@ -174,11 +175,55 @@ _LEGACY_FILE_MAP = {
 }
 
 
+def _copy_tree_keep(srcdir, dstdir, report, dry_run=False):
+    """递归复制 srcdir 到 dstdir，已存在的目标文件一律跳过（不覆盖用户数据）。
+
+    R07：原来只 `os.listdir` 拷顶层文件，`temp/排版结果/keep.docx`、
+    `cache/preview/xx/yy.png` 这类嵌套内容整棵丢在原地，迁完就像「数据没了」。
+    这里按 os.walk 逐层建目录，并把每一项的结局记进 report，失败不再静默。
+    返回 (复制数, 跳过数, 失败数)。
+    """
+    copied = skipped = failed = 0
+    if not os.path.isdir(srcdir):
+        return copied, skipped, failed
+    for cur, dirs, files in os.walk(srcdir):
+        rel = os.path.relpath(cur, srcdir)
+        target_dir = dstdir if rel == "." else os.path.join(dstdir, rel)
+        if not dry_run:
+            try:
+                os.makedirs(target_dir, exist_ok=True)
+            except OSError as ex:
+                for fn in files:
+                    report.append((os.path.join(cur, fn),
+                                   os.path.join(target_dir, fn), "error:%s" % ex))
+                failed += len(files)
+                continue
+        for fn in files:
+            s = os.path.join(cur, fn)
+            d = os.path.join(target_dir, fn)
+            if os.path.exists(d):
+                report.append((s, d, "skip"))
+                skipped += 1
+                continue
+            if dry_run:
+                report.append((s, d, "copied"))
+                copied += 1
+                continue
+            try:
+                shutil.copy2(s, d)
+                report.append((s, d, "copied"))
+                copied += 1
+            except (OSError, shutil.Error) as ex:
+                report.append((s, d, "error:%s" % ex))
+                failed += 1
+    return copied, skipped, failed
+
+
 def migrate_from_legacy(dry_run=False):
     """把历史目录里的配置/日志/作业/预览缓存搬到当前 data_root。
 
     只复制、不删除源（回滚安全）。已存在且非空的目标文件不覆盖。
-    返回 [(src, dst, "copied"|"skip"|"missing"), ...]
+    返回 [(src, dst, "copied"|"skip"|"error:..."), ...]
     """
     ensure()
     root = data_root()
@@ -204,38 +249,15 @@ def migrate_from_legacy(dry_run=False):
                     report.append((src, dst, "error:%s" % ex))
             else:
                 report.append((src, dst, "copied"))
-        # 2) logs / jobs 子树
+        # 2) logs / jobs 子树：递归（R07），嵌套目录不再丢
         for sub_name in ("logs", "jobs"):
             src = os.path.join(src_root, sub_name)
             if not os.path.isdir(src):
-                # 旧 ~/.gongwenstudio/logs 这种
                 continue
-            dst = os.path.join(root, sub_name)
-            if not dry_run:
-                try:
-                    os.makedirs(dst, exist_ok=True)
-                    for fn in os.listdir(src):
-                        s = os.path.join(src, fn)
-                        d = os.path.join(dst, fn)
-                        if os.path.isfile(s) and not os.path.exists(d):
-                            shutil.copy2(s, d)
-                            report.append((s, d, "copied"))
-                except Exception as ex:
-                    report.append((src, dst, "error:%s" % ex))
-        # 3) 预览缓存（文件散在目录里，直接合入 cache/preview）
+            _copy_tree_keep(src, os.path.join(root, sub_name), report, dry_run)
+        # 3) 预览缓存（文件散在目录里，直接合入 cache/preview）；可能是嵌套结构
         if os.path.basename(src_root) == "preview" and os.path.isdir(src_root):
-            dst = os.path.join(root, "cache", "preview")
-            if not dry_run:
-                try:
-                    os.makedirs(dst, exist_ok=True)
-                    for fn in os.listdir(src_root):
-                        s = os.path.join(src_root, fn)
-                        d = os.path.join(dst, fn)
-                        if os.path.isfile(s) and not os.path.exists(d):
-                            shutil.copy2(s, d)
-                            report.append((s, d, "copied"))
-                except Exception as ex:
-                    report.append((src_root, dst, "error:%s" % ex))
+            _copy_tree_keep(src_root, os.path.join(root, "cache", "preview"), report, dry_run)
     return report
 
 
@@ -243,31 +265,41 @@ def set_data_root(new_root, migrate=True):
     """改数据根目录：写覆盖文件，可选把旧根里的东西搬过去。
 
     new_root 会被规整成绝对路径；migrate=True 时把**当前** data_root 内容
-    拷到新目录，再把历史遗留一并搬过去。
+    递归拷到新目录，再把历史遗留一并搬过去。返回新根路径。
+
+    R07：原先只搬各子目录的顶层文件，且 `except: pass` 把失败全吃掉——
+    用户点了「迁移」看到成功提示，实际上 `temp/排版结果/` 里的稿子没动。
+    现在递归复制、逐项记报告，失败会抛给界面（由 `_change_data_root` 提示）。
     """
     new_root = os.path.abspath(os.path.expandvars(os.path.expanduser(new_root or "")))
     if not new_root:
         raise ValueError("数据目录不能为空")
     old_root = data_root()
+    if migrate and old_root != new_root and os.path.isdir(old_root):
+        # 先试一把能不能写，写不了就别急着改覆盖文件（否则「搬完找不到自己」）
+        try:
+            os.makedirs(new_root, exist_ok=True)
+            probe = os.path.join(new_root, ".gw_write_probe")
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write("ok")
+            os.remove(probe)
+        except OSError as ex:
+            raise OSError("新数据目录不可写：%s" % ex) from ex
+
     # 写覆盖文件（放在 EXE 旁，和数据根解耦，避免「搬完就找不到自己」）
     with open(override_file(), "w", encoding="utf-8") as f:
         f.write(new_root + "\n")
+
     if migrate and old_root != new_root and os.path.isdir(old_root):
-        try:
-            os.makedirs(new_root, exist_ok=True)
-            for sub in _SUBS:
-                s = os.path.join(old_root, sub)
-                d = os.path.join(new_root, sub)
-                if not os.path.isdir(s):
-                    continue
-                os.makedirs(d, exist_ok=True)
-                for fn in os.listdir(s):
-                    sp = os.path.join(s, fn)
-                    dp = os.path.join(d, fn)
-                    if os.path.isfile(sp) and not os.path.exists(dp):
-                        shutil.copy2(sp, dp)
-        except Exception:
-            pass
+        report = []
+        for sub in _SUBS:
+            _copy_tree_keep(os.path.join(old_root, sub),
+                            os.path.join(new_root, sub), report)
+        failed = [r for r in report if str(r[2]).startswith("error")]
+        if failed:
+            # 不再静默：把失败条数与第一条原因带出去，界面会提示「迁移不完整」
+            raise OSError("有 %d 项没能迁移，第一条原因：%s（%s）"
+                          % (len(failed), failed[0][2], failed[0][0]))
     if migrate:
         migrate_from_legacy()
     ensure()
@@ -417,3 +449,103 @@ def cleanup_crash(min_age_days=7):
         except Exception as ex:
             errors.append("%s: %s" % (name, ex))
     return {"removed": removed, "errors": errors}
+
+
+# ---------------------------------------------------------------- 临时目录登记（O15）
+# 历史上三套前缀各写各的：`gwfmt_`（process_file 的转换工作目录）、
+# `gwconv_`（ensure_docx 的格式转换缓存）、`gongwen-`（gw_job 想清却清不到，
+# 因为前两个根本没进它的匹配规则）。结果是「临时目录越跑越多，清理功能形同虚设」。
+#
+# 现在统一成 `gw-<kind>-`：`gw-fmt-`（排版工作目录）、`gw-conv-`（转换缓存）、
+# `gw-prev-`（预览临时件）、`gw-geo-`（几何回归临时盒）。老前缀继续认，
+# 免得用户机器上历史遗留的那批永远清不掉。
+TEMP_PREFIX = "gw-"
+LEGACY_TEMP_PREFIXES = ("gwfmt_", "gwconv_", "gongwen-", "gwgeo_", "gwjob_")
+# 本进程当前仍在使用中的临时目录：清理时一律跳过，绝不删活人正在写的目录
+_ACTIVE_TEMP = set()
+
+
+def make_temp(kind="tmp"):
+    """建一个可识别的临时目录并登记为本进程活动目录。"""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="%s%s-" % (TEMP_PREFIX, kind), dir=temp_dir())
+    _ACTIVE_TEMP.add(os.path.abspath(d))
+    return d
+
+
+def release_temp(path, remove=True):
+    """用完了：注销登记，可选删除。"""
+    ap = os.path.abspath(path or "")
+    _ACTIVE_TEMP.discard(ap)
+    if remove and ap:
+        shutil.rmtree(ap, ignore_errors=True)
+
+
+def active_temp():
+    """当前进程还活着的临时目录（快照，调用方别改它）。"""
+    return set(_ACTIVE_TEMP)
+
+
+def is_temp_name(name):
+    """目录名是否像本程序留下的临时目录（新旧前缀都算）。"""
+    n = str(name or "")
+    return n.startswith(TEMP_PREFIX) or any(n.startswith(p) for p in LEGACY_TEMP_PREFIXES)
+
+
+def cleanup_stale_temp(min_age_hours=24):
+    """启动清理：删掉陈旧临时目录，正在用的（本进程登记）一律跳过。
+
+    只扫 `<data>/temp` 一层与本进程登记的父目录，不递归别人的目录树；
+    超过 `min_age_hours`（默认 24 小时）才动，防止误删另一个实例正在写的稿子。
+    返回 {"removed": [...], "kept": [...]}：removed 是真删掉的目录名，
+    kept 是本程序前缀但被跳过（活动目录 / 还没到阈值）的目录名。
+    不是本程序前缀的目录既不算 removed 也不算 kept，直接不碰。
+    """
+    root = os.path.abspath(temp_dir())
+    cutoff = time.time() - max(0, min_age_hours) * 3600
+    removed, kept = [], []
+    if not os.path.isdir(root):
+        return {"removed": removed, "kept": kept}
+    active = active_temp()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return {"removed": removed, "kept": kept}
+    for name in names:
+        p = os.path.abspath(os.path.join(root, name))
+        if not is_temp_name(name) or not os.path.isdir(p) or os.path.islink(p):
+            continue
+        if p in active:
+            kept.append(name)
+            continue
+        try:
+            if os.path.getmtime(p) >= cutoff:
+                kept.append(name)
+                continue
+        except OSError:
+            continue
+        # 只删本程序前缀命名的目录，其余（含「排版结果」这类业务子目录）不动
+        shutil.rmtree(p, ignore_errors=True)
+        if not os.path.exists(p):
+            removed.append(name)
+        else:
+            kept.append(name)
+    return {"removed": removed, "kept": kept}
+
+
+def temp_usage():
+    """临时目录占用：(字节, 文件数, 目录数)，给 O19 诊断与设置页用。"""
+    root = os.path.abspath(temp_dir())
+    total = files = dirs = 0
+    try:
+        for dp, dns, fns in os.walk(root):
+            dirs += len(dns)
+            files += len(fns)
+            for fn in fns:
+                try:
+                    total += os.path.getsize(os.path.join(dp, fn))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total, files, dirs

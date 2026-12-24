@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from wengao.infra import gw_paths as P
 
 from docx import Document
@@ -16,6 +17,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 
 from wengao.infra import gw_config as CFG
+from wengao.infra import gw_atomic as ATOMIC
+from wengao.infra import gw_naming as NAMING
+from wengao.doc import gw_conv as CONV
 from wengao.doc import gw_kinds as KINDS
 from wengao.doc import gw_layout as LAYOUT
 from wengao.doc.gw_title import (  # noqa: F401  标题回行算法独立成 gw_title
@@ -49,7 +53,7 @@ from wengao.doc.gw_docx import (  # noqa: F401  写入层搬出去了，这里�
     _cancel_style_numbering, expand_numbering, _para_has_red, _red_header_candidate,
     strip_existing_header, _side_border, _bottom_border, _em_width,
     build_header, build_tail, build_seal, pin_tail_frame, word_available, wps_available,
-    apply_style, has_graphic, has_break_or_sect, GRAPHIC_TAGS, split_runs_at,
+    apply_style, has_graphic, has_break_or_sect, GRAPHIC_TAGS, split_runs_at, save_docx,
     office_engine, EngineError, fix_wenhao_brackets, fix_halfwidth_punct, add_gutter,
     ERR_HINTS, MM2PT, RED_HEXES,
     _office_app, _word_app, _save_as, _com_reason,
@@ -171,6 +175,18 @@ def check_source(src):
         raise EngineError("UNSUPPORTED", "不支持的格式：%s" % (ext or "无扩展名"), ERR_HINTS["UNSUPPORTED"])
     if ext in (".docx", ".dotx", ".docm"):
         import zipfile
+        # 质检 R09：docx 被设置了打开密码后，Office 会把它改成 OLE 复合容器
+        # （不是 zip）。此前直接交给 zipfile，报「不是有效的 .docx」，
+        # 用户看不出真正原因是加密。先看文件头把这种情况单独认出来。
+        try:
+            with open(src, "rb") as _fh:
+                head = _fh.read(8)
+        except OSError:
+            head = b""
+        if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            raise EngineError("ENCRYPTED", "文档已加密：%s" % os.path.basename(src),
+                              "这个文件设了打开密码。请用 Word / WPS 打开，"
+                              "在「文件 → 信息 → 保护文档」里取消密码后再排版。")
         try:
             with zipfile.ZipFile(src) as z:
                 names = z.namelist()
@@ -284,29 +300,10 @@ OUTLINE_ORDER = ["title", "title_cont", "zhusong", "h1", "h2", "h3", "h4", "body
                  "attach_title", "note", "passed", "figure"]
 
 
-_CONV_CACHE = {}          # (绝对路径, 修改时间, 大小) -> 转好的 docx
-
-
-def ensure_docx(src, log=print):
-    """结构页要看段落，.doc/.rtf 得先转一份 docx。
-
-    按「路径 + 修改时间 + 大小」缓存，改一个字就重转；同一份稿子反复点结构页
-    不会每次都开一遍 Word。
-    """
-    ext = os.path.splitext(src)[1].lower()
-    if ext in NATIVE_EXTS:
-        return src
-    try:
-        key = (os.path.abspath(src), os.path.getmtime(src), os.path.getsize(src))
-    except OSError:
-        return src
-    got = _CONV_CACHE.get(key)
-    if got and os.path.exists(got):
-        return got
-    tmp = tempfile.mkdtemp(prefix="gwconv_", dir=P.temp_dir())
-    got = convert_to_docx(src, tmp, log)
-    _CONV_CACHE[key] = got
-    return got
+# O17：转换缓存（含上限、TTL、目录回收）已搬进 `gw_conv`——引擎的 520 行护栏
+# 见 test_layers，那段近百行的淘汰逻辑会把编排挤出去。这里只留一个名字，
+# 结构页与诊断包按老名字 `E.ensure_docx` 调还是能通。
+ensure_docx = CONV.ensure
 
 
 def outline(src, cfg, log=print, overrides=None):
@@ -424,17 +421,12 @@ def format_docx(src, dst, cfg, fonts=None, log=print, overrides=None, should_sto
             log("  分页分析跳过：%s" % exc)
 
     check_writable(dst)
-    try:
-        doc.save(dst)
-    except PermissionError:
-        if not dir_writable(os.path.dirname(dst)):            # 目录只读：说换目录，别说被 Word 占着
-            raise EngineError("PERMISSION", "存不进去，输出目录不可写：%s"
-                              % os.path.dirname(dst), ERR_HINTS["PERMISSION"])
-        raise EngineError("LOCKED", "存不进去，输出文件正被占用：%s" % os.path.basename(dst),
-                          ERR_HINTS["LOCKED"])
-    except OSError as exc:
-        raise EngineError("PERMISSION", "写入失败：%s（%s）" % (os.path.basename(dst), exc),
-                          ERR_HINTS["PERMISSION"])
+    # O12：写盘走写入层的 `save_docx`——同目录临时文件 + zip 自检 + os.replace。
+    # 这样「成品存在」就等价于「成品完整」：磁盘满/断电/被杀进程只会在目标旁边
+    # 留下一个 .gwpart 临时文件，不会把旧的那份截断成半截包。
+    # （先落在这里是因为写入层就在隔壁一行；宁可多一层调用，也不让引擎
+    #  自己再写一遍 os.replace 的逻辑。）
+    save_docx(doc, dst)
 
     detail = "、".join("%s %d 段" % (k, v) for k, v in sorted(counts.items()))
     if nnum:
@@ -445,9 +437,14 @@ def format_docx(src, dst, cfg, fonts=None, log=print, overrides=None, should_sto
 
 # ---------------------------------------------------------------- 对外任务
 
-def unique_path(path):
-    """同名文件已存在时自动加序号，避免覆盖既有成果"""
-    if not os.path.exists(path):
+def unique_path(path, named=False):
+    """同名文件已存在时自动加序号，避免覆盖既有成果。
+
+    `named=True` 表示这个文件名**是用户模板指定**的（O10 命名模板）：
+    用户写了 `{文号}.docx` 就是希望同名稿件覆盖同一份成品，
+    再加 `(2)` 会让他每次导出都多一个副本。默认 False 保持老行为。
+    """
+    if named or not os.path.exists(path):
         return path
     base, ext = os.path.splitext(path)
     i = 2
@@ -456,31 +453,61 @@ def unique_path(path):
     return "%s(%d)%s" % (base, i, ext)
 
 
-def process_file(src, out_dir, cfg, fonts=None, to_pdf=False, log=print, overrides=None):
-    """处理单个文件，返回 (输出 docx 路径, 输出 pdf 路径或 None)"""
+# O10：命名模板的实现搬进 `gw_naming`（infra）——作业模型要预测落点、
+# 界面要实时预览，三处必须用同一份算法，否则「排出来的名字」与「清单里记的名字」
+# 会不一样，续跑永远判「成品不在」。这里只留一行转发。
+out_name = NAMING.out_name
+
+
+def process_file(src, out_dir, cfg, fonts=None, to_pdf=False, log=print, overrides=None,
+                 should_stop=None):
+    """处理单个文件，返回 (输出 docx 路径, 输出 pdf 路径或 None)
+
+    O13：`should_stop` 一路透传到 `format_docx` 的段落检查点、PDF 导出前后与
+    `pin_tail` 前后。以前只有 `format_docx` 认这个参数，而 `process_file`
+    不传，于是界面点「停止」要等一整份文件跑完——大稿能等几十秒。
+    O10：成品名改由 `cfg["naming"]` 的模板决定，默认仍是 `原名_排版.docx`。
+    """
     fonts = fonts or installed_fonts()
     check_source(src)
+
+    def stop_now():
+        return should_stop is not None and should_stop()
+
     ext = os.path.splitext(src)[1].lower()
     base = os.path.splitext(os.path.basename(src))[0]
     check_dir(out_dir)                                    # 只读目录在这里就拦下（提示换目录）
-    dst = unique_path(os.path.join(out_dir, base + "_排版.docx"))
+    # O10：模板是用户指定就必须照办（同名覆盖同一份成品），
+    # 默认的 `原名_排版` 仍走 `(2)` 追加，与 v4.1.9 之前完全一致。
+    named = NAMING.template_of(cfg) != NAMING.DEFAULT
+    dst = unique_path(os.path.join(out_dir, out_name(src, cfg)), named=named)
 
-    tmpdir = tempfile.mkdtemp(prefix="gwfmt_", dir=P.temp_dir())
+    if stop_now():
+        raise Cancelled("还没开始就被取消")
+    # O15：统一前缀 gw-<kind>-，启动清理与「一键清理缓存」才认得出来。
+    # 老前缀 gwfmt_ / gwconv_ 仍在清理规则里兼容（见 gw_paths.cleanup_stale_temp）。
+    tmpdir = tempfile.mkdtemp(prefix="gw-fmt-", dir=P.temp_dir())
     try:
         work = src
         if ext not in NATIVE_EXTS:
             work = convert_to_docx(src, tmpdir, log)
-        counts = format_docx(work, dst, cfg, fonts, log, overrides=overrides)
+        counts = format_docx(work, dst, cfg, fonts, log, overrides=overrides,
+                             should_stop=should_stop)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     n_tail = (counts or {}).get("版记", 0)
     if n_tail:
+        if stop_now():
+            # 取消：成品已完整写出（只是没贴底），不动它；记取消由上层做
+            raise Cancelled("版记贴底前被取消（成品已完整，仅未贴底）")
         pin_tail(dst, n_tail, cfg, log)
 
     pdf = None
     if to_pdf:
-        pdf = unique_path(os.path.splitext(dst)[0] + ".pdf")
+        if stop_now():
+            raise Cancelled("导出 PDF 前被取消（docx 成品已完整）")
+        pdf = unique_path(os.path.splitext(dst)[0] + ".pdf", named=named)
         export_pdf_checked(dst, pdf, log=log)      # 导完顺手回读字体嵌入
         log("  已导出 PDF")
     return dst, pdf

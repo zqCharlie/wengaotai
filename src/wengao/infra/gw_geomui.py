@@ -13,6 +13,7 @@
 import datetime
 import json
 import os
+import re
 import shutil
 import time
 import sys
@@ -56,10 +57,17 @@ def theme_keys(main_mod):
 
 
 def scan(widget, prefix, depth=0):
-    """按控件路径收集几何；不进子窗口，深度封顶防意外循环"""
+    """按控件路径收集几何；不进子窗口，深度封顶防意外循环
+
+    路径里的类名优先取 `geom_class`：控件可以用它声明「几何身份」。
+    换实现但版位不变的控件（比如把符号 Label 换成同尺寸的自绘按钮）
+    靠这个沿用原来的路径，否则类名一改，基线里这一格与后面同级的编号
+    全会错位，读起来像布局动了、其实一寸没动。
+    """
     out = {}
     for child in widget.winfo_children():
-        path = prefix + "/" + child.winfo_class() + "#" + str(len(out))
+        cls = getattr(child, "geom_class", None) or child.winfo_class()
+        path = prefix + "/" + cls + "#" + str(len(out))
         try:
             out[path] = {"xywh": [child.winfo_x(), child.winfo_y(),
                                   child.winfo_width(), child.winfo_height()],
@@ -147,19 +155,43 @@ def collect(main_mod, log=print):
         shutil.rmtree(box, ignore_errors=True)
 
 
-def compare(base, cur, theme):
-    """只比布局结果（x/y/宽/高）。需求尺寸随控件文字变化，单列成提示不作差异。"""
-    diff, hint = [], []
-    for k in sorted(set(base) | set(cur)):
-        if k not in base:
-            diff.append((k, "<无>", cur[k]["xywh"]))
-        elif k not in cur:
-            diff.append((k, base[k]["xywh"], "<无>"))
-        elif base[k]["xywh"] != cur[k]["xywh"]:
-            diff.append((k, base[k]["xywh"], cur[k]["xywh"]))
-        elif base[k].get("req") != cur[k].get("req"):
-            hint.append((k, base[k].get("req"), cur[k].get("req")))
-    return [(theme,) + d for d in diff], [(theme,) + d for d in hint]
+def load_baseline(path, theme_keys_list):
+    """读基线，兼容两种格式；返回 (geo 字典, 错误原因)。
+
+    - 单主题基线（`--force-baseline` 写出）：`{"geo": {"<控件路径>": {"xywh": [...]}}}`；
+    - 多主题快照（`--dump` 写出）：`{"geo": {"<主题>": {"<控件路径>": {...}}}}`。
+
+    R14：原来是 `json.load(f)["geo"]` 直接当单主题用。拿 `--dump` 的完整快照当
+    `--baseline` 时，第一层键是主题名，`compare()` 里 `base[k]["xywh"]` 立刻
+    KeyError；命令行版本连堆栈带崩，窗口版更糟——弹「Unhandled exception」
+    把界面堵死。现在识别格式并在缺 xywh 时给出可照着做的原因。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as exc:
+        return None, "读不动或不是合法 JSON：%s" % exc
+    if not isinstance(raw, dict):
+        return None, "最外层应该是 JSON 对象"
+    geo = raw.get("geo")
+    if not isinstance(geo, dict) or not geo:
+        return None, "缺少 geo 段（既不是单主题基线也不是多主题快照）"
+
+    # 判定是不是多主题快照：值是 dict，且其下再一层是带 xywh 的控件表
+    sample_key = next(iter(geo))
+    sample = geo[sample_key]
+    if isinstance(sample, dict) and "xywh" not in sample:
+        # 多主题：优先取当前第一个主题，其次任意一个含 xywh 的
+        for want in list(theme_keys_list or []) + list(geo):
+            sub = geo.get(want)
+            if isinstance(sub, dict) and sub and all(
+                    isinstance(v, dict) and "xywh" in v for v in sub.values()):
+                return sub, ""
+        return None, "看起来是多主题快照，但没有任何一个主题的控件带 xywh"
+
+    if not all(isinstance(v, dict) and "xywh" in v for v in geo.values()):
+        return None, "控件条目应为 {\"xywh\": [...]} 形式，有条目缺少 xywh"
+    return geo, ""
 
 
 def default_baseline():
@@ -186,6 +218,123 @@ def default_baseline():
         if os.path.exists(inner):
             return inner
     return outer
+
+
+def compare(base, cur, theme):
+    """只比布局结果（x/y/宽/高）。需求尺寸随控件文字变化，单列成提示不作差异。
+
+    **路径口径**：`scan()` 用「同名兄弟的累积序号」拼路径（`Frame#25` 表示
+    root 下第 26 个 Frame）。所以**新增一个控件会让它之后所有同名兄弟编号 +1**，
+    底座一点没动也会整片报「路径消失 + 路径新增」。
+
+    v4.1.9 Batch4 给日志抽屉加滚动条时实测到这一点：271 → 272 个控件，
+    直接比报 5357 处差异；按序号位移还原后逐条比对，270 个控件 xywh 全部相等，
+    真实差异 0。因此这里内建一层「按序号顺序配对」：同一父节点下同类控件按
+    出现顺序一一配对，多出来的才算新增/移除。配对后仍不相等的才算真差异。
+    """
+    diff, hint = [], []
+    pairs, added, removed = _pair_up(base, cur)
+
+    def _wh(entry):
+        if isinstance(entry, dict):
+            box = entry.get("xywh")
+            if isinstance(box, (list, tuple)) and len(box) == 4:
+                return list(box)
+        return None
+
+    for bk, ck in pairs:
+        b_wh, c_wh = _wh(base[bk]), _wh(cur[ck])
+        if b_wh is None or c_wh is None:
+            diff.append((ck, b_wh or "<格式不对>", c_wh or "<格式不对>"))
+        elif b_wh != c_wh:
+            diff.append((ck, b_wh, c_wh))
+        elif base[bk].get("req") != cur[ck].get("req"):
+            hint.append((ck, base[bk].get("req"), cur[ck].get("req")))
+    for k in added:
+        wh = _wh(cur[k])
+        # 新增的「零占位」控件（宽高均 <=1，如 fill="y" 的滚动条轨道）不影响
+        # 任何已有控件的位置，列成提示即可；只要它一占位（宽或高 >1）就算差异。
+        if wh is not None and wh[2] <= 1 and wh[3] <= 1:
+            hint.append((k, "<无>", wh))
+        else:
+            diff.append((k, "<无>", wh))
+    for k in removed:
+        wh = _wh(base[k])
+        if wh is not None and wh[2] <= 1 and wh[3] <= 1:
+            hint.append((k, wh, "<无>"))
+        else:
+            diff.append((k, wh, "<无>"))
+    return [(theme,) + d for d in diff], [(theme,) + d for d in hint]
+
+
+_SEG_RE = re.compile(r"^(.*?)#(\d+)$")
+
+
+def _pair_up(base, cur):
+    """把两侧控件一一配对，容忍「同级兄弟序号整体平移」。
+
+    做法是**自上而下逐层配对**：先配 root 的直接子节点（按类名分组、按序号排序
+    一一对应），再只对「配上了的一对」递归它们的子节点。因为只在配对成功的
+    父节点下继续，路径编号的平移不会跨层传播——这正是 `scan()` 累积序号
+    带来的假差异来源。
+
+    返回 `(配对列表 [(base键, cur键)], 仅 cur 有的键, 仅 base 有的键)`。
+    """
+    pairs, added, removed = [], set(), set()
+
+    def split(path):
+        return [s for s in str(path).split("/") if s]
+
+    def children_of(m, prefix_parts):
+        """{完整路径: 条目} 里，父路径正好等于 prefix_parts 的那些。"""
+        out = {}
+        depth = len(prefix_parts)
+        for k in m:
+            parts = split(k)
+            if len(parts) == depth + 1 and parts[:depth] == prefix_parts:
+                out[k] = m[k]
+        return out
+
+    def group_by_class(m, prefix_parts):
+        g = {}
+        for k in children_of(m, prefix_parts):
+            s = split(k)[-1]
+            mm = _SEG_RE.match(s)
+            if mm:
+                g.setdefault(mm.group(1), []).append((int(mm.group(2)), k))
+            else:
+                g.setdefault(s, []).append((None, k))
+        for v in g.values():
+            v.sort(key=lambda x: (x[0] is None, x[0]))
+        return g
+
+    # 逐层 BFS：队列元素是「已配对的 (base父, cur父)」
+    stack = [("root", "root")]
+    guard = 0
+    while stack and guard < 20000:
+        guard += 1
+        bparent, cparent = stack.pop()
+        gb = group_by_class(base, split(bparent))
+        gc = group_by_class(cur, split(cparent))
+        for cls in sorted(set(gb) | set(gc)):
+            bl, cl = gb.get(cls, []), gc.get(cls, [])
+            n = min(len(bl), len(cl))
+            for i in range(n):
+                bk, ck = bl[i][1], cl[i][1]
+                pairs.append((bk, ck))
+                stack.append((bk, ck))
+            for _, k in bl[n:]:
+                removed.add(k)
+            for _, k in cl[n:]:
+                added.add(k)
+    # 祖先已被判增删的，子节点不再逐个重复报
+    def under(k, roots):
+        return any(k == r or k.startswith(r + "/") for r in roots)
+    if added:
+        removed = {k for k in removed if not under(k, added)}
+    if removed:
+        added = {k for k in added if not under(k, removed)}
+    return pairs, added, removed
 
 
 def run(main_mod, argv, baseline=None, snap_dir=None, log=print):
@@ -256,8 +405,16 @@ def run(main_mod, argv, baseline=None, snap_dir=None, log=print):
         log("没找到几何基线（用 --baseline 指定）；本次只出快照，不判定")
         return 0
 
-    with open(baseline, "r", encoding="utf-8") as f:
-        base = json.load(f)["geo"]
+    base, why = load_baseline(baseline, keys)
+    if why:
+        # R14：格式不对就明说用法后退出码 2，不要抛 KeyError 让窗口版弹
+        # 「Unhandled exception in script」把整个程序卡在那里。
+        log("基线文件用不了：%s" % why)
+        log("用法：--baseline 接受 ①`--force-baseline` 写出的单主题基线"
+            "（含 geo.<控件>.xywh）②`--dump` 写出的多主题快照"
+            "（含 geo.<主题>.<控件>.xywh）。")
+        log("提示：直接拿 `--dump` 的产物当基线是支持的，会自动取当前主题那一份。")
+        return 2
 
     all_diff, rows, hint_total = [], [], 0
     for key in keys:
@@ -265,7 +422,6 @@ def run(main_mod, argv, baseline=None, snap_dir=None, log=print):
         rows.append((key, len(diff), diff[:3]))
         all_diff.extend(diff)
         hint_total += len(hint)
-    log("=" * 90)
     log("%-8s %-6s %s" % ("主题", "差异", "示例"))
     log("-" * 90)
     for key, n, ex in rows:

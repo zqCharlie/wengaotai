@@ -111,6 +111,10 @@ def check_field(key, value):
             v = float(value)
         except Exception:
             return False, "%s要填数字" % label
+        # R10：nan/inf 能骗过所有比较（nan < lo 与 nan > hi 都是 False），
+        # 界面清空输入框或粘贴怪字符时不能让守卫误判为「合法」。
+        if v != v or v in (float("inf"), float("-inf")):
+            return False, "%s要填数字" % label
         if lo is not None and v < lo:
             return False, "%s需≥%g%s" % (label, lo, unit)
         if hi is not None and v > hi:
@@ -138,11 +142,16 @@ def check_style(style):
         if not ok:
             errs[k] = why
     # 版心必须留得下：上+下 ≤ 纸张高-100，左+右 ≤ 纸张宽-100
+    # （R10：这里用 197/164 的绝对值判，先确认四个值都是有限数，
+    #  否则 nan 会让整段和恒为 False 比较、把非法组合放过去）
     try:
-        if float(style.get("top", 0)) + float(style.get("bottom", 0)) > 197:
-            errs["top"] = "上下边距过大，版心不足"
-        if float(style.get("left", 0)) + float(style.get("right", 0)) > 164:
-            errs["left"] = "左右边距过大，版心不足"
+        vals = [float(style.get(k, 0)) for k in ("top", "bottom", "left", "right")]
+        if all(v == v and abs(v) != float("inf") for v in vals):
+            top, bottom, left, right = vals
+            if top + bottom > 197:
+                errs.setdefault("top", "上下边距过大，版心不足")
+            if left + right > 164:
+                errs.setdefault("left", "左右边距过大，版心不足")
     except Exception:
         pass
     return errs
@@ -229,6 +238,27 @@ class Wizard:
             return False, self.errors[k]
         if not any(self.editable(i) for i in range(len(self.files))):
             return False, "没有可排版的文档"
+        return True, ""
+
+    def sync_style(self, patch):
+        """把界面上的样式值写进 `self.style`，并立刻重算 errors。
+
+        R10：界面控件的值从来没写回过 `Wiz.style`——`style` 一直是 `defaults()`
+        的出厂值，于是 `can_start()` 校验的是一组「用户根本没设过的数字」，
+        界面上把上边距填成 100 mm 也照样能按下一步，产出后才在排版里炸。
+        界面每次改样式（含 trace 回调）调这个方法，守卫才看得到真实输入。
+        返回 (是否全部合法, 第一个错误原因)。
+        """
+        changed = False
+        for k, v in (patch or {}).items():
+            if k in self.style and self.style[k] != v:
+                self.style[k] = v
+                changed = True
+        if changed and self.result:
+            self.stale = True          # 样式变了，已有结果过期
+        self.errors = check_style(self.style)
+        if self.errors:
+            return False, self.errors[next(iter(self.errors))]
         return True, ""
 
     def can_export(self):

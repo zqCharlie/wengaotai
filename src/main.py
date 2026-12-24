@@ -27,11 +27,17 @@ from wengao.infra import gw_paths as P
 from wengao.ui import gw_preview as PV
 from wengao.doc import gw_rules as R
 from wengao.infra import gw_journal as J
+from wengao.infra import gw_naming as NAMING
+from wengao.app import gw_job as JOB
+from wengao.app import gw_task as TASK
+from wengao.app import gw_taskrun as RUN
 from wengao.check import gw_diag as DG
 from wengao.ui import gw_ui as UI
+from wengao.ui import gw_icons as ICON
 from wengao.ui import gw_wizard as WZ
 from wengao.ui import gw_stepper as STEP
 from wengao.ui import gw_manual as MAN
+from wengao.ui import gw_taskui as TASKUI
 from wengao.infra import gw_update as UPD
 from wengao.infra import gw_update_config as UCFG
 
@@ -49,7 +55,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.9"
+VERSION = "4.1.10"
 
 from wengao.infra import gw_tokens as T
 
@@ -63,9 +69,13 @@ _MAP = {
     "PAPER": "bg", "PANEL": "surface", "INK": "text", "MUTED": "text_muted",
     "FAINT": "text_faint", "LINE": "border", "HAIR": "hair",
     "SEAL": "accent", "SEAL_HOVER": "accent_hover", "DOCK": "surface2",
+    "SEAL_TEXT": "accent_text", "ON_DANGER": "on_danger", "ACCENT_SOFT": "accent_soft",
     "OK_GREEN": "success", "WARN": "warning",
     "CHIP_BG": "text", "CHIP_FG": "surface", "ON_ACCENT": "on_accent",
-    "SOFT_OK": "success_soft", "SOFT_WARN": "warning_soft", "SOFT_ERR": "danger_soft",
+    "SOFT_OK": "ok_soft", "SOFT_WARN": "warn_soft", "SOFT_ERR": "danger_soft",
+    "SOFT_INFO": "info_soft",
+    "DISABLED_BG": "disabled_bg", "DISABLED_FG": "disabled_fg",
+    "FOCUS_RING": "focus_ring",
     "DANGER": "danger",
     "TOOL_BG": "tooltip_bg", "TOOL_FG": "tooltip_fg", "SEL_BG": "selection",
     "STRONG": "border_strong", "SHADOW1": "shadow1", "SHADOW2": "shadow2",
@@ -77,6 +87,9 @@ THEME_KEYS = tuple(_MAP.keys())
 
 # 界面尺度（与主题无关，来自令牌；设计像素，用时经 px() 换算）
 H_SM, H_MD, H_LG = T.CONTROL["sm"], T.CONTROL["md"], T.CONTROL["lg"]
+# 注：R11 曾试过给文字按钮加 2px highlightthickness 焦点环，实测会把控件撑高
+# （29→33）并推歪整行布局（ui_geometry 528 处位移），最终改用「下划线 + accent_soft 底」
+# 做焦点标记——零布局影响。不要再把它改回 highlightthickness。
 
 # 按钮：三尺寸（s/m/l）对到令牌里的高度档（24/28/36），两个方向都能查
 BTN_SIZE_BUCKET = {"xs": "xs", "s": "sm", "m": "md", "l": "lg"}
@@ -138,6 +151,25 @@ def theme_name(key):
         if k == key:
             return label
     return THEME_ORDER[0][1]
+
+# S04：主题卡的迷你预览尺寸（设计像素）。固定尺寸，不随窗口/缩放变化——
+# 卡片高度一变就会推歪下方「动效/日志/手册」三块，几何基线跟着动。
+CARD_W = 140
+CARD_H = 86
+# S04 ③：主题名下面那行身份说明（12–18 字）。说的是「什么感觉」，不是复述色名。
+THEME_BLURB = {
+    "gbold": "冷灰底 + 印泥红，正式克制",
+    "xuan": "暖纸底 + 宋体页头，书卷气",
+    "glass": "大圆角 + 顶部高光，通透",
+    "fluent": "三级层次 + 蓝线选中，原生感",
+    "dark": "近黑分层 + 提亮红，夜间专注",
+    "nord": "冷蓝灰 + 极光带，安静克制",
+    "dracula": "深紫底 + 粉紫强调，夜间护眼",
+    "catppuccin": "最柔圆角 + 奶油色，松弛",
+    "one": "编辑器灰 + 蓝括号，代码感",
+    "hc": "纯黑实边 + 高亮黄，无障碍",
+    "auto": "跟着系统深浅自动切",
+}
 apply_theme("gbold")
 
 SIZE_CHOICES = [("初号", 42), ("小初", 36), ("一号", 26), ("小一", 24),
@@ -262,6 +294,42 @@ def nice_log(text):
     for key, cn in sorted(LOG_WORDS, key=lambda kv: -len(kv[0])):
         out = re.sub(r"\b%s\b" % re.escape(key), cn, out)
     return out
+
+
+def _long_path(path):
+    """把 Windows 8.3 短名（HSPCAD~1）展开成真实长路径。
+
+    `os.path.abspath` 不做这件事，而 `%TEMP%` 在很多机器上就是短名，
+    于是命令行日志里回显的路径跟用户给的、跟资源管理器里看到的都对不上。
+    非 Windows 或调用失败时原样返回，不影响功能。
+    """
+    p = str(path or "")
+    if not p or os.name != "nt":
+        return p
+    try:
+        import ctypes
+        from ctypes import wintypes
+        get = ctypes.windll.kernel32.GetLongPathNameW
+        get.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+        get.restype = wintypes.DWORD
+        buf = ctypes.create_unicode_buffer(32768)
+        n = get(p, buf, 32768)
+        return buf.value if 0 < n <= 32768 else p
+    except Exception:
+        return p
+
+
+def _rule_hash(cfg=None):
+    """当前生效规则的指纹（与 gw_migrate.rule_hash 同算法，取前 12 位）。
+
+    O09：作业清单要记「这批用的是哪版规则」，否则改完规则重跑，
+    跟历史结果对不上时谁也说不清差在哪。取不到就返回空串，不编一个。
+    """
+    try:
+        from wengao.infra import gw_migrate as M
+        return M.rule_hash(cfg if cfg is not None else E.PRESETS)
+    except Exception:
+        return ""
 
 
 def unique_path(path):
@@ -775,6 +843,156 @@ def draw_header(cv, w, h, hd, s=1.0, body_hint=True):
     return y
 
 
+class ZoomSlider(tk.Canvas):
+    """S10 ①：预览缩放的细滑块（全仓此前无任何滑块组件）。
+
+    设计取舍（报告 ⑥ 的两句话是一对矛盾，这里都要满足）：
+      * 「视觉轨道可细」——轨道只画 3px，不撑高头部；
+      * 「至少 28px 可点击热区」——Canvas 本身给 28px 高，点击判定不按轨道、
+        而按整个 28px 纵向区域算。所以看起来是根细线，点起来是条宽条。
+    几何：`width`/`height` 用**物理像素**（Canvas 不认逻辑像素），
+    固定 92×28，不随窗口宽度伸缩——一伸缩就会跟着窗口改宽，
+    几何基线里这一格每次量都不一样。
+
+    交互：点轨跳转、按住拖动、滚轮微调、Left/Right 步进（0.05）、
+    PageUp/PageDown（0.1）、Home/End 到两端、Ctrl+= / Ctrl+- / Ctrl+0 由
+    `PreviewPane` 统一接。键盘每次改动都走 `on_change`，与 ± 按钮同一个落点
+    （`set_zoom`），所以三处状态永远同步。
+    """
+
+    W, H = 92, 28
+    TRACK_H = 3
+    KNOB_R = 5
+
+    def __init__(self, parent, app, pane):
+        self.app = app
+        self.pane = pane
+        self.px = app.px
+        pal = app._pal()
+        self.pal = pal
+        tk.Canvas.__init__(self, parent, width=self.W, height=self.H, bg=PAPER,
+                           highlightthickness=0, bd=0, cursor="hand2", takefocus=1)
+        self._lo = float(pane.zoom_steps[0])
+        self._hi = float(pane.zoom_steps[-1])
+        self._val = float(pane.zoom)
+        self._dragging = False
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Enter>", lambda e: self._draw(hover=True))
+        self.bind("<Leave>", lambda e: self._draw(hover=False))
+        self.bind("<MouseWheel>", self._wheel)
+        self.bind("<Button-4>", lambda e: self._nudge(0.05))
+        self.bind("<Button-5>", lambda e: self._nudge(-0.05))
+        # 键盘：Left/Right 步进，Home/End 到两端，PageUp/PageDown 大步
+        self.bind("<Left>", lambda e: (self._nudge(-0.05), "break")[1])
+        self.bind("<Right>", lambda e: (self._nudge(0.05), "break")[1])
+        self.bind("<Prior>", lambda e: (self._nudge(0.1), "break")[1])
+        self.bind("<Next>", lambda e: (self._nudge(-0.1), "break")[1])
+        self.bind("<Home>", lambda e: (self.set_value(self._lo, notify=True), "break")[1])
+        self.bind("<End>", lambda e: (self.set_value(self._hi, notify=True), "break")[1])
+        self.bind("<FocusIn>", lambda e: self._draw(focus=True))
+        self.bind("<FocusOut>", lambda e: self._draw())
+        self._draw()
+
+    # ------------------------------------------------------------ 对外
+    def set_value(self, v, notify=False):
+        """由外部（set_zoom）同步过来：只重画，不再回调，避免来回递归"""
+        try:
+            v = max(self._lo, min(self._hi, float(v)))
+        except Exception:
+            return
+        if abs(v - self._val) < 1e-9:
+            self._val = v
+            return
+        self._val = v
+        self._draw()
+        if notify:
+            self._emit()
+
+    def value(self):
+        return self._val
+
+    # ------------------------------------------------------------ 内部
+    def _emit(self):
+        try:
+            self.pane.set_zoom(self._val)
+        except Exception:
+            pass
+
+    def _nudge(self, d):
+        self._val = max(self._lo, min(self._hi, self._val + d))
+        self._draw()
+        self._emit()
+
+    def _wheel(self, e):
+        d = 0.05 if getattr(e, "delta", 0) > 0 else -0.05
+        self._nudge(d)
+        return "break"
+
+    def _x_to_val(self, x):
+        """像素 → 缩放值。轨道两端各留一个 knob 半径，避免把手被裁一半"""
+        pad = self.KNOB_R + 2
+        span = max(1.0, self.W - 2 * pad)
+        t = (x - pad) / span
+        t = max(0.0, min(1.0, t))
+        return self._lo + t * (self._hi - self._lo)
+
+    def _val_to_x(self, v):
+        pad = self.KNOB_R + 2
+        span = max(1.0, self.W - 2 * pad)
+        t = (v - self._lo) / max(1e-9, self._hi - self._lo)
+        return pad + max(0.0, min(1.0, t)) * span
+
+    def _press(self, e):
+        self._dragging = True
+        try:
+            self.focus_set()
+        except Exception:
+            pass
+        self._val = self._x_to_val(e.x)
+        self._draw()
+        self._emit()
+        return "break"
+
+    def _drag(self, e):
+        if not self._dragging:
+            return "break"
+        self._val = self._x_to_val(e.x)
+        self._draw()
+        self._emit()
+        return "break"
+
+    def _release(self, _e=None):
+        self._dragging = False
+        return "break"
+
+    def _draw(self, hover=False, focus=False):
+        p = self.pal
+        self.delete("all")
+        cy = self.H / 2.0
+        pad = self.KNOB_R + 2
+        # 轨道：先一条满长的浅轨，再压上已选段——只画已选段的话像根断线
+        self.create_line(pad, cy, self.W - pad, cy, fill=p["hair"],
+                         width=self.TRACK_H, capstyle="round")
+        x = self._val_to_x(self._val)
+        if x > pad + 0.5:
+            self.create_line(pad, cy, x, cy, fill=p["accent"],
+                             width=self.TRACK_H, capstyle="round")
+        # 把手：实心圆 + 1px 亮边。悬停/聚焦只换描边与大小（±0.5），不改热区
+        r = self.KNOB_R + (0.5 if (hover or focus) else 0)
+        outline = p["focus"] if focus else (p["accent"] if hover else p["accent"])
+        self.create_oval(x - r, cy - r, x + r, cy + r,
+                         fill=p["surface"], outline=outline,
+                         width=2 if (hover or focus) else 1)
+        # 两端刻度点：让人看出这是「有起点有终点」的滑块，不是一条装饰线
+        for tv in (self._lo, self._hi):
+            tx = self._val_to_x(tv)
+            self.create_oval(tx - 1, cy - 1, tx + 1, cy + 1,
+                             fill=p["text_faint"], outline="")
+
+
 class PreviewPane(tk.Frame):
     """中间栏：A4 预览。渲染丢到后台线程，界面只在主线程画结果。
 
@@ -824,6 +1042,9 @@ class PreviewPane(tk.Frame):
         for b in (self.prev_btn, self.next_btn):
             b.bind("<Enter>", lambda e, w=b: w.configure(fg=INK))
             b.bind("<Leave>", lambda e, w=b: w.configure(fg=MUTED))
+        # T17：纯符号按钮必须有文字提示，否则 ‹ › 到底翻页还是收起只能靠猜
+        Tooltip(self.prev_btn, "上一页", app)
+        Tooltip(self.next_btn, "下一页", app)
 
         # 全屏按钮先占最右，页码再往左排，两者位置固定不随内容跳动。
         # 迭代6：文案从「整页看」改「全屏」——按下去就是真全屏（F11），名实一致。
@@ -838,23 +1059,33 @@ class PreviewPane(tk.Frame):
         # 缩放：− 100% + —— 只改纸面大小，不动窗口，也不改排版结果
         zbox = tk.Frame(head, bg=PAPER)
         zbox.pack(side="right", padx=(0, px(10)))
-        self.z_minus = tk.Label(zbox, text="−", font=app.f_ui, fg=MUTED, bg=PAPER,
-                                cursor="hand2", padx=px(4))
+        # S12：`−`/`+` 原来是 Unicode 符号字（25×35，比 100% 高一截，因为符号字的
+        # 行高由字体决定）。改成统一图标按钮后，热区按原 Label 的实测尺寸
+        # 钉成 25×35——这样换实现不推歪这一行，几何基线的 diff 才守得住。
+        self.z_minus = app.icon_btn(zbox, "minus", lambda: self.zoom_step(-1),
+                                    size="s", tip="缩小", surface=PAPER,
+                                    fg=MUTED, box=(25, 35))
         self.z_minus.pack(side="left")
         self.z_pct = tk.Label(zbox, text="100%", font=app.f_ui_xs, fg=MUTED, bg=PAPER,
                               width=5, anchor="center", cursor="hand2")
         self.z_pct.pack(side="left")
-        self.z_plus = tk.Label(zbox, text="+", font=app.f_ui, fg=MUTED, bg=PAPER,
-                               cursor="hand2", padx=px(4))
+        self.z_plus = app.icon_btn(zbox, "plus", lambda: self.zoom_step(1),
+                                   size="s", tip="放大", surface=PAPER,
+                                   fg=MUTED, box=(25, 35))
         self.z_plus.pack(side="left")
-        self.z_minus.bind("<Button-1>", lambda e: self.zoom_step(-1))
-        self.z_plus.bind("<Button-1>", lambda e: self.zoom_step(1))
+
+        # S10 ①：细滑块。轨道画在 Canvas 上、高 3px（不增加头部总高），
+        # 但**热区**给到 28px——报告 ⑥ 要求「至少 28px 可点击热区，视觉轨道可细」。
+        # 放在「+」右侧：从「小到大的方向」自然延续，且不会把 100% 往左挤。
+        self.z_slider = ZoomSlider(zbox, app, self)
+        self.z_slider.pack(side="left", padx=(px(6), 0))
+
         self.z_pct.bind("<Button-1>", lambda e: self.set_zoom(1.0))
-        Tooltip(self.z_pct, "点一下回到整页（也可 Ctrl+滚轮）", app)
-        self.z_minus.bind("<Enter>", lambda e: self.z_minus.configure(fg=INK))
-        self.z_minus.bind("<Leave>", lambda e: self.z_minus.configure(fg=MUTED))
-        self.z_plus.bind("<Enter>", lambda e: self.z_plus.configure(fg=INK))
-        self.z_plus.bind("<Leave>", lambda e: self.z_plus.configure(fg=MUTED))
+        Tooltip(self.z_pct, "点一下回到整页，双击或点笔图标可输入百分比"
+                            "（Ctrl+= 放大 / Ctrl+- 缩小 / Ctrl+0 复位）", app)
+        # S10 ②：百分比可点开输入（选中全选，回车生效，非法值恢复原值并提示）
+        self.z_pct.bind("<Double-Button-1>", lambda e: self.open_zoom_input())
+        self.z_pct.bind("<Return>", lambda e: self.open_zoom_input())
 
         tk.Label(head, text="预览", font=app.f_ui_b, fg=INK, bg=PAPER).pack(side="left")
 
@@ -942,18 +1173,28 @@ class PreviewPane(tk.Frame):
         # 全屏里也能缩放：纸面装不下时看细节，装得下时看整版
         zv = tk.Frame(wrap, bg=DOCK)
         zv.pack(side="left", padx=(p(22), 0))
-        m = tk.Label(zv, text="−", font=app.f_ui, fg=MUTED, bg=DOCK,
-                     cursor="hand2", padx=p(5))
+        # S12：与窗口内缩放条同一套图标按钮，不再用「−」「+」符号字
+        m = app.icon_btn(zv, "minus", lambda: self.zoom_step(-1), size="s",
+                         tip="缩小", surface=DOCK, fg=MUTED)
         m.pack(side="left")
         self._solo_pct = tk.Label(zv, text="100%", font=app.f_ui_s, fg=INK, bg=DOCK,
                                   width=5, anchor="center", cursor="hand2")
         self._solo_pct.pack(side="left")
-        pl = tk.Label(zv, text="+", font=app.f_ui, fg=MUTED, bg=DOCK,
-                      cursor="hand2", padx=p(5))
+        pl = app.icon_btn(zv, "plus", lambda: self.zoom_step(1), size="s",
+                          tip="放大", surface=DOCK, fg=MUTED)
         pl.pack(side="left")
-        m.bind("<Button-1>", lambda e: self.zoom_step(-1))
-        pl.bind("<Button-1>", lambda e: self.zoom_step(1))
+        # S10 ⑤：全屏底栏同步滑块——全屏里没有窗内缩放条，没有滑块就只能 ±
+        self._solo_slider = ZoomSlider(zv, app, self)
+        try:
+            self._solo_slider.configure(bg=DOCK)
+        except Exception:
+            pass
+        self._solo_slider.pack(side="left", padx=(p(8), 0))
         self._solo_pct.bind("<Button-1>", lambda e: self.set_zoom(1.0))
+        self._solo_pct.bind("<Double-Button-1>", lambda e: self.open_zoom_input())
+        Tooltip(self._solo_pct, "点一下回到整页；双击可输入百分比（Ctrl+0 复位）", app)
+        # T17：全屏里这两颗同为纯符号，补同样的提示
+        Tooltip(self._solo_pct, "点一下回到整页", app)
         self._solo_exit = app._ghost_button(wrap, "退出", app.toggle_fullscreen,
                                             primary=True, surface=DOCK)
         self._solo_exit.pack(side="left", padx=(p(26), 0))
@@ -1059,12 +1300,36 @@ class PreviewPane(tk.Frame):
         self.zoom = z
         try:
             self.z_pct.configure(text="%d%%" % int(round(z * 100)))
-            self.z_minus.configure(fg=FAINT if z <= self.zoom_steps[0] + 1e-6 else MUTED)
-            self.z_plus.configure(fg=FAINT if z >= self.zoom_steps[-1] - 1e-6 else MUTED)
+            # S10 修 S12 遗留：z_minus/z_plus 换成 IconButton（Canvas）后，
+            # `configure(fg=…)` 对 Canvas 是无效参数——异常被下面这两行的
+            # try 吞掉，于是「到两端就把 ± 置灰」这条反馈一直是死的。
+            # 直接改 IconButton 的 _fg 再重绘（它没有公开的 set_fg）。
+            at_min = z <= self.zoom_steps[0] + 1e-6
+            at_max = z >= self.zoom_steps[-1] - 1e-6
+            for btn, dim in ((getattr(self, "z_minus", None), at_min),
+                             (getattr(self, "z_plus", None), at_max)):
+                if btn is None:
+                    continue
+                want = FAINT if dim else MUTED
+                if getattr(btn, "_fg", None) != want:
+                    btn._fg = want
+                    try:
+                        btn._paint()
+                    except Exception:
+                        pass
             if self._solo_pct is not None:
                 self._solo_pct.configure(text="%d%%" % int(round(z * 100)))
         except Exception:
             pass
+        # S10 ⑤：滑块与 ± / 百分比输入是同一个真值源——任何一处改动，
+        # 另外两处必须在同一次调用里跟上，否则界面会自己打自己的脸。
+        for attr in ("z_slider", "_solo_slider"):
+            s = getattr(self, attr, None)
+            if s is not None:
+                try:
+                    s.set_value(z)
+                except Exception:
+                    pass
         if rerender and self.col_path:
             self._render()
 
@@ -1076,6 +1341,68 @@ class PreviewPane(tk.Frame):
         else:
             nxt = max([s for s in steps if s < cur - 1e-6] or [steps[0]])
         self.set_zoom(nxt)
+
+    def zoom_key(self, d):
+        """S10 ④：Ctrl+= / Ctrl+- 的落点。
+
+        与 ± 按钮同一套档位（不引入第二套「连续值递增」）——用户按快捷键
+        期望与点按钮完全一致，两套步进迟早对不上。
+        """
+        self.zoom_step(d)
+        return "break"
+
+    def zoom_reset(self):
+        """S10 ④：Ctrl+0 回到整页（与点 100% 同义）"""
+        self.set_zoom(1.0)
+        return "break"
+
+    def open_zoom_input(self):
+        """S10 ②：百分比可编辑输入。
+
+        用自绘小窗而不是系统 simpledialog：后者在深色主题下是白底系统框。
+        选中全部文字、回车生效、非法值**恢复原值并提示**（报告明确要求不能静默吞掉）。
+        """
+        app, p = self.app, self.app.px
+        win = app._sheet("缩放比例", w=320, h=150, exact=True)
+        box = tk.Frame(win, bg=PAPER)
+        box.pack(fill="both", expand=True, padx=p(20), pady=(p(16), 0))
+        tk.Label(box, text="输入 60–200 之间的百分比，回车生效。", font=app.f_ui_xs,
+                 fg=MUTED, bg=PAPER, anchor="w").pack(fill="x", pady=(0, p(8)))
+        var = tk.StringVar(value="%d" % int(round(self.zoom * 100)))
+        ent = tk.Entry(box, textvariable=var, font=app.f_ui_s, bg=FIELD, fg=INK,
+                       insertbackground=INK, relief="flat", highlightthickness=1,
+                       highlightbackground=LINE, highlightcolor=SEAL, justify="center")
+        ent.pack(fill="x", ipady=p(5))
+        note = tk.Label(box, text="", font=app.f_ui_xs, fg=DANGER, bg=PAPER, anchor="w")
+        note.pack(fill="x", pady=(p(4), 0))
+
+        def apply_val(_e=None):
+            raw = (var.get() or "").strip().replace("%", "")
+            try:
+                v = float(raw)
+            except ValueError:
+                note.configure(text="请输入数字，例如 120")
+                return "break"
+            if v < 60 or v > 200:
+                # 报告 ②：非法值恢复原值并提示，不静默截断成边界值
+                note.configure(text="超出范围（60–200），已保持 %d%%"
+                                    % int(round(self.zoom * 100)))
+                var.set("%d" % int(round(self.zoom * 100)))
+                return "break"
+            win.destroy()
+            self.set_zoom(v / 100.0)
+            return "break"
+
+        ent.bind("<Return>", apply_val)
+        win.bind("<Return>", apply_val)
+        app._sheet_foot(win, None, ok_text="确定", on_ok=apply_val, cancel_text="取消")
+        app._sheet_done(win, grab=True, focus=ent)
+        try:
+            ent.selection_range(0, "end")
+            ent.icursor("end")
+        except Exception:
+            pass
+        return win
 
     # ---------------------------------------------------------------- 校验入口
     def set_check(self, text, target=None):
@@ -1170,11 +1497,19 @@ class PreviewPane(tk.Frame):
                     self._sync_solo()
                     # 页脚只报页码：视图名在上面的名字行，实现细节（谁画的）不出界面
                     self.note.configure(text=("第 %d/%d 页" % (page, total)) if total > 1 else "第 1/1 页")
+                    # 质检 R08：内核超时/出错后自动落到自绘时，要让人知道为什么
+                    # 看起来和以前不一样，而不是以为排版变了。
+                    fallback = PV.last_note()
+                    if fallback and PV.last_mode() == "paint":
+                        self.app._log("预览：" + fallback, "dim")
+                        self.note.configure(
+                            text="第 %d/%d 页（离线自绘）" % (page, total) if total > 1
+                            else "第 1/1 页（离线自绘）")
                 else:
                     code, msg = info
                     # 组件缺失 / 转换失败时先自己换条路，别把「请重装」摔给用户：
                     # PDF 那条走不通就退回内置自绘，只降一次，日志留个印。
-                    if (code in ("NO_ENGINE", "NO_WORD", "NO_OFFICE", "EXPORT_FAIL")
+                    if (code in ("NO_ENGINE", "NO_WORD", "NO_OFFICE", "EXPORT_FAIL", "TIMEOUT")
                             and PV.mode()[0] != "paint"
                             and not getattr(self, "_fell_back", False)):
                         self._fell_back = True
@@ -1185,13 +1520,21 @@ class PreviewPane(tk.Frame):
                         return
                     self.state = "error"
                     hint = ""
-                    if code in ("NO_WORD", "NO_OFFICE"):
+                    if code == "ENCRYPTED":
+                        # R09：加密与损坏是两回事，提示要能照着做
+                        hint = "用 Word / WPS 打开这份文档，取消密码保护后再排版。"
+                    elif code in ("NO_WORD", "NO_OFFICE"):
                         hint = "到「设置 · 输出」把预览方式换成「内置渲染」，不装 Office 也能看。"
                     elif code == "LOCKED":
                         hint = "在 Word / WPS 里关掉这份文档，再点一下这里重试。"
+                    elif code == "TIMEOUT":
+                        hint = "预览超时已自动换路；若一直如此，到「设置 · 输出」改用「内置渲染」。"
                     elif code in ("EXPORT_FAIL", "FAIL"):
                         hint = "到「设置 · 输出」换一种预览方式（内置渲染 / Word / WPS）再试。"
-                    elif code in ("PAINT_FAIL", "DAMAGED"):
+                    elif code == "DAMAGED":
+                        # 预检已确认文件本身坏了，换内核也没用，别让人白折腾
+                        hint = "这份文件本身打不开，先用 Word / WPS 修复或另存一份再试。"
+                    elif code == "PAINT_FAIL":
                         hint = "这份稿子自绘不了，把「预览用」换成 Word / WPS 试试。"
                     self._paint_text(msg, hint)
                     self._show_pager(False)
@@ -1431,6 +1774,10 @@ class App:
         self.stop_flag = False
         self.failures = []
         self.q = queue.Queue()
+        # O18：校验/诊断/批量的后台任务器。以前 _check_one / _check_pick 在主线程
+        # 直接读整份 docx，100 页稿能冻住窗口十几秒，Windows 会标「未响应」。
+        # 这里统一收口：同一目标不重复跑、结果按文件指纹防旧盖新、可取消。
+        self.tasks = RUN.Runner()
         self.preset_key = "gb9704"
         # 结构页的人工改判：{源文件绝对路径: {预处理后段落序号: kind}}
         self.overrides = {}
@@ -1448,6 +1795,10 @@ class App:
         self.open_after = tk.BooleanVar(value=False)
         self.auto_check = tk.BooleanVar(value=True)
         self.use_custom_dir = tk.BooleanVar(value=False)
+        # O10：输出命名模板。默认值就是 v4.1.9 的行为，老用户升级后名字一个字不变。
+        self.name_rule = tk.StringVar(value=NAMING.DEFAULT)
+        # O19：慢操作日志开关。默认关——只是打开软件不该在磁盘上留日志。
+        self.perf_log = tk.BooleanVar(value=False)
         self.add_pagenum = tk.BooleanVar(value=True)
         self.del_blank = tk.BooleanVar(value=True)
         self.header_on = tk.BooleanVar(value=False)
@@ -1478,6 +1829,13 @@ class App:
         self.header_pick = tk.StringVar(value="")
         self.margin_vars = {k: tk.StringVar(value=str(v)) for k, v in
                             E.PRESETS["gb9704"]["margins_mm"].items()}
+        # R10：边距一改就立刻写回 wiz.style 并重算守卫，不再等到按 CTA 才校验
+        # （此前 style 一直是出厂值，界面填 100 mm 也能按下去）。
+        for _mv in self.margin_vars.values():
+            try:
+                _mv.trace_add("write", lambda *_a: self._on_style_edited())
+            except Exception:
+                pass
 
         self.headers = seed_headers()
         self.active_id = self.headers[0]["id"]
@@ -1505,11 +1863,16 @@ class App:
         self.toast = UI.Toast(self.root, self._pal, self.px, self.f_ui_s)
         self._build()
         self._load_settings()
+        # S05 ①：「记住二级窗尺寸」必须跨重启。放在 _load_settings 之后，
+        # 因为两者读同一个设置文件，且这里只取 win_sizes 一段。
+        self._win_sizes = self._load_win_sizes()
         self._fit_window()
         self._refresh_rows()
         self._refresh_header_ui()
         self._poll()
         self._maybe_show_manual()
+        # O14/O15：启动清理陈旧临时目录 + 提示未完成批次（只提示，不自动跑）
+        self.root.after(300, self._startup_sweep)
         self._init_updates()
         # 质检 Q8：空的过期崩溃转储不值得占盘，启动时静默清掉（非空的留着）
         try:
@@ -1739,9 +2102,47 @@ class App:
             pass
 
     def _tint_titlebar(self):
-        """把标题栏染成当前外观：深色主题下发「用深色标题栏」，
-        再尽量把底色/字色对齐（Win11 支持 35/36，Win10 只认深色开关）。
-        任何一步失败都静默跳过，界面照常。"""
+        """把主窗标题栏染成当前外观（兼容旧调用点，转到通用实现）"""
+        self._tint_window_titlebar(self.root)
+
+    def _tint_all_titlebars(self):
+        """主题切换后统一刷一遍：主窗 + 所有还活着的二级窗。"""
+        self._tint_window_titlebar(self.root)
+        try:
+            for w in self.root.winfo_children():
+                if not isinstance(w, tk.Toplevel):
+                    continue
+                try:
+                    if w.winfo_exists() and w.state() != "withdrawn":
+                        self._tint_window_titlebar(w)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _titlebar_dark(self):
+        """标题栏该用深色吗——按**解析后的实际背景亮度**判，不认主题键名。
+
+        S07：原来写的是 `CURRENT_THEME == "dark"`，于是 nord / dracula /
+        catppuccin / one / hc 五套深底主题全漏掉，内容深、标题栏浅，一眼
+        ria「没换完」。改成量 PAPER（实际 bg 令牌）的相对亮度，任何主题
+        键、任何自定义色都自动判对。
+        """
+        try:
+            lum = T.relative_luminance(PAPER)
+        except Exception:
+            return False
+        # 高对比一定按深色走：它把底压到近黑，属性 20 关掉反而出浅边
+        if HC_ON:
+            return True
+        return lum < 0.5
+
+    def _tint_window_titlebar(self, win):
+        """给任意顶层窗染标题栏：深色主题下发深色开关，再尽量对齐底/字色。
+
+        Win11 认 35/36（标题栏底色/字色），Win10 只认 20/19 深色开关；
+        逐个属性试，哪步不支持就静默跳过，绝不影响窗口显示。
+        """
         try:
             from ctypes import windll, byref, c_int
 
@@ -1749,19 +2150,31 @@ class App:
                 h = h.lstrip("#")
                 return int("00" + h[4:6] + h[2:4] + h[0:2], 16)
 
-            hwnd = self._top_hwnd() or windll.user32.GetParent(self.root.winfo_id())
-            dark = (CURRENT_THEME == "dark" or
-                    (CURRENT_THEME == "auto" and system_prefers_dark()))
+            hwnd = 0
+            if win is self.root:
+                hwnd = self._top_hwnd()
+            if not hwnd:
+                try:
+                    hwnd = windll.user32.GetParent(win.winfo_id())
+                except Exception:
+                    hwnd = 0
+            if not hwnd:
+                return
+            dark = self._titlebar_dark()
             flag = c_int(1 if dark else 0)
             rc = []
             for attr in (20, 19):          # 20 是现行编号，19 给早期的 1809~1903
                 rc.append((attr, windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, byref(flag), 4)))
-            for attr, color in ((35, bgr(PAPER)), (36, bgr(INK))):
-                rc.append((attr, windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, byref(c_int(color)), 4)))
+            # 底/字色只在深色时对齐：浅色主题交给系统默认，免得出现一条硬边
+            if dark:
+                for attr, color in ((35, bgr(PAPER)), (36, bgr(INK))):
+                    rc.append((attr, windll.dwmapi.DwmSetWindowAttribute(
+                        hwnd, attr, byref(c_int(color)), 4)))
             if os.environ.get("GWDEBUG"):
                 with open(os.path.join(P.temp_dir(), "gongwen_diag.txt"),
                           "a", encoding="utf-8") as f:
-                    f.write("tint hwnd=%s theme=%s dark=%s -> %s\n" % (hwnd, CURRENT_THEME, dark, rc))
+                    f.write("tint title=%s hwnd=%s theme=%s hc=%s dark=%s -> %s\n"
+                            % (win.title(), hwnd, CURRENT_THEME, HC_ON, dark, rc))
         except Exception:
             pass
 
@@ -1776,20 +2189,29 @@ class App:
     # 六个二级窗原来各有各的写法：定位五套（不定位 / 屏幕居中 / 屏幕 1/3 /
     # 三份复制粘贴的 _center / 父窗 +80 硬偏移），页脚 6/5/5/2/2/0 颗，
     # 设置窗还在标题栏写「设置」、窗内又写一遍。外壳只实现一次，窗只管内容。
-    def _sheet(self, title, w=None, h=None, resizable=False, remember=None):
-        """开一张纸：只写窗口名（窗内不再重复同一句话），其余交给 _sheet_done。"""
+    def _sheet(self, title, w=None, h=None, resizable=False, remember=None,
+               exact=False, minsize=None):
+        """开一张纸：只写窗口名（窗内不再重复同一句话），其余交给 _sheet_done。
+
+        `exact=True` 表示 w/h 就是要的像素，不参与 640/700/760/880 宽度阶梯
+        （设置窗改成可调整大小后要 780 这种非阶梯值，硬套阶梯会被拉回 760）。
+        `minsize=(w,h)` 给可调整窗一个明确下限，缺省用 remember 的 640×440。
+        """
         win = tk.Toplevel(self.root, bg=PAPER)
-        self._sheet_init(win, title, w, h, resizable, remember)
+        self._sheet_init(win, title, w, h, resizable, remember, exact, minsize)
         return win
 
-    def _sheet_init(self, win, title, w=None, h=None, resizable=False, remember=None):
+    def _sheet_init(self, win, title, w=None, h=None, resizable=False, remember=None,
+                    exact=False, minsize=None):
         """类式弹窗用：self 已经是 Toplevel，只在它身上补齐外壳参数。"""
         win.title(title)
         win.transient(self.root)
         win.configure(bg=PAPER)
         if not resizable:
             win.resizable(False, False)
-        win._sheet = {"w": w, "h": h, "resizable": bool(resizable), "remember": remember}
+        win._sheet = {"w": w, "h": h, "resizable": bool(resizable),
+                      "remember": remember, "exact": bool(exact),
+                      "minsize": minsize}
         win.bind("<Escape>", lambda e: win.destroy())
 
     def _sheet_foot(self, win, body=None, ok_text=None, on_ok=None, cancel_text="关闭",
@@ -1851,6 +2273,73 @@ class App:
             return win.winfo_rootx(), win.winfo_rooty()
         return int(m.group(1)), int(m.group(2))
 
+    def _sheet_toolwin(self, win, head=None, f11=True, tip_zoom=None):
+        """二级「可调整工具窗」统一规范（S06）：规则 / 格式校验 / 手册 / 设置共用。
+
+        要做四件事，全部一次实现，避免每个窗各写一套：
+
+        1. **解 transient**：Windows 上从属窗的标题栏常只剩关闭按钮，「能拖边角
+           改大小，却看不到最小化/最大化」看着像坏了。清掉 transient 后系统三颗
+           按钮齐全；模态感改由 `grab_set` 保证（见 `_sheet_done(grab=True)`）。
+        2. **头部图标按钮**：右上角一颗 `IconButton`，图标随窗口状态在
+           maximize / restore 之间切换，Tooltip 同步换字（S12 的统一图标层）。
+        3. **双击头部**切换最大化：这是 Windows 的默认手感，用户不用先找按钮。
+        4. **F11** 切换（手册必留，其余可选）：与头部按钮走同一个 toggle。
+
+        `head` 传窗口自己的头部 Frame——图标按钮就放在它右侧，不新增任何
+        一行布局，所以几何基线不受影响。返回这颗按钮，便于调用方改样式。
+        """
+        p = self.px
+        try:
+            win.transient("")
+        except Exception:
+            pass
+
+        def _is_zoomed():
+            try:
+                return win.state() == "zoomed"
+            except Exception:
+                return False
+
+        def toggle(_e=None):
+            try:
+                win.state("normal" if _is_zoomed() else "zoomed")
+            except Exception:
+                pass
+            return "break"
+
+        btn = None
+        if head is not None:
+            zoom_tip = tip_zoom or "最大化"
+            btn = self.icon_btn(head, "maximize" if not _is_zoomed() else "restore",
+                                toggle, size="s", tip=zoom_tip, surface=head.cget("bg"))
+            btn.pack(side="right", padx=(0, p(2)))
+            win._zoom_btn = btn
+            # 双击头部任意空白处 = 最大化/还原（与系统标题栏行为一致）
+            for w in (head,):
+                try:
+                    w.bind("<Double-Button-1>", toggle, add="+")
+                except Exception:
+                    pass
+
+        def _sync(_e=None):
+            if btn is None or not btn.winfo_exists():
+                return
+            z = _is_zoomed()
+            want = "restore" if z else "maximize"
+            if btn.icon() != want:
+                btn.set_icon(want, "还原" if z else (tip_zoom or "最大化"))
+        try:
+            win.bind("<Configure>", lambda e: _sync() if e.widget is win else None, add="+")
+        except Exception:
+            pass
+        if f11:
+            try:
+                win.bind("<F11>", toggle)
+            except Exception:
+                pass
+        return btn
+
     def _sheet_done(self, win, grab=True, focus=None):
         """量内容 → 定尺寸（三档）→ 居父窗 → 锁最小/最大 → 抢焦点。"""
         cfg = win._sheet
@@ -1866,22 +2355,41 @@ class App:
             return min(tier, key=lambda c: abs(c - v))
 
         w = snap(cfg["w"]) if cfg["w"] else snap(win.winfo_reqwidth())
+        if cfg.get("exact") and cfg["w"]:
+            w = cfg["w"]            # S05：明确给了宽度就照办，不受 640/700/760/880 阶梯约束
         h = cfg["h"] or win.winfo_reqheight()
-        sh = win.winfo_screenheight()
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        # S05：可调整窗要夹进屏幕工作区，否则最大化再还原会跑到屏幕外找不回来
+        w = min(w, sw - p(40))
         h = min(h, sh - p(80))
         if cfg["remember"]:
             sizes = getattr(self, "_win_sizes", None)
             if sizes is None:
                 sizes = self._win_sizes = {}
             saved = sizes.get(cfg["remember"])
+            # minsize 与 w/h 同单位（设计像素，运行时由 UI_K 统一换算）。
+            # 这里若用 p()（×DPI 比例 S）就会和 w/h 打架：S=1.25 时
+            # 下限 680 变成 850，把 780 的默认宽直接顶回去（S05 踩过）。
+            mn = cfg.get("minsize") or (640, 440)
+            mnw, mnh = int(mn[0]), int(mn[1])
             if saved:
-                w, h = max(p(640), saved[0]), max(p(440), min(saved[1], sh - p(80)))
-            win.minsize(p(640), p(440))
+                w, h = (max(mnw, min(saved[0], sw - p(40))),
+                        max(mnh, min(saved[1], sh - p(80))))
+            win.minsize(mnw, mnh)
 
             def _remember(e=None):
                 if e is None or e.widget is win:
                     try:
-                        sizes[cfg["remember"]] = (win.winfo_width(), win.winfo_height())
+                        # 最大化时记下来的是整个屏幕尺寸，还原就没意义了：
+                        # 只在 normal 态记，zoomed 态保留上一次的值
+                        if str(win.state()) == "normal":
+                            sz = (win.winfo_width(), win.winfo_height())
+                            if sizes.get(cfg["remember"]) != sz:
+                                sizes[cfg["remember"]] = sz
+                                # S05 ①：尺寸要**跨重启**记住。只放内存里的话，
+                                # 这次拉到 1100 宽、下次启动又回到 780，
+                                # 「记住尺寸」等于只对本进程有效，用户感知不到。
+                                self._save_win_sizes()
                     except Exception:
                         pass
             win.bind("<Configure>", _remember, add="+")
@@ -1923,6 +2431,63 @@ class App:
             except Exception:
                 pass
 
+    def _save_win_sizes(self):
+        """S05 ①：把二级窗记住的尺寸写进设置文件。
+
+        单独存一份 `win_sizes` 字段，不掺进主设置体：这属于"窗口状态"，
+        与排版配置无关；写失败也只是下次回到默认尺寸，不该影响保存主流程。
+        只在真正变化时写盘（`_remember` 里先比对），避免拖动窗口时每帧落盘。
+        """
+        try:
+            sizes = getattr(self, "_win_sizes", None) or {}
+            body = {}
+            for k, v in sizes.items():
+                try:
+                    body[str(k)] = [int(v[0]), int(v[1])]
+                except Exception:
+                    continue
+            path = _settings_file()
+            data = {}
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f) or {}
+                except Exception:
+                    data = {}
+            if data.get("win_sizes") == body:
+                return
+            data["win_sizes"] = body
+            os.makedirs(_settings_dir(), exist_ok=True)
+            tmp = path + ".gwtmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def _load_win_sizes(self):
+        """S05 ①：读回上次记住的二级窗尺寸；坏数据直接丢，别让它把窗口卡死。"""
+        out = {}
+        try:
+            path = _settings_file()
+            if not os.path.exists(path):
+                return out
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            raw = data.get("win_sizes") or {}
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    try:
+                        w, h = int(v[0]), int(v[1])
+                    except Exception:
+                        continue
+                    # 尺寸怪值一律不认：0/负值/离谱的大数都会把窗口摆成看不见的样子
+                    if 300 <= w <= 8000 and 200 <= h <= 6000:
+                        out[str(k)] = (w, h)
+        except Exception:
+            return {}
+        return out
+
     def _btn_tone(self, b, level):
         """换一颗按钮的层级色（主按钮要变成危险色时用，不改尺寸）"""
         g = getattr(b, "_gw", None)
@@ -1961,11 +2526,29 @@ class App:
                          focus=win._cancel_btn if danger else win._ok_btn)
         return win
 
-    def _menu(self, parent):
-        """下拉菜单统一外观（Windows 菜单栏那条由系统画，改不了，见已知限制）"""
-        return tk.Menu(parent, tearoff=0, font=self.f_ui_s, bg=PANEL, fg=INK,
-                       activebackground=SEL_BG, activeforeground=INK,
-                       bd=0, relief="flat", activeborderwidth=0)
+    def _menu(self, parent=None, popup=True):
+        """菜单的唯一工厂（S02，质检报告第8章）。
+
+        为什么要收敛：原来全文件有 5 处 `tk.Menu(...)` 各写一套——
+        `_build_menu` 内嵌的 `_menu()` 只设了字体，`bar` 也只设字体，
+        而 2993/6647 两处右键菜单直接写 `activebackground=HAIR`、且都没设
+        `disabledforeground`。结果是深色主题下右键菜单悬停底色和「更多」菜单
+        不一致，禁用项靠系统默认灰、在深底上可能低于对比度，像几个软件拼起来的。
+
+        统一的一套：字色/底色/悬停/禁用/选中条/无边框/无撕下虚线，全部走令牌。
+
+        `parent` 传菜单栏容器（`bar`）或 `self.root`（弹出菜单）；
+        `popup=False` 用于菜单栏上的级联菜单（不设 tearoff 也不影响，但语义清楚）。
+        """
+        kw = {"tearoff": 0, "font": self.f_ui_s, "bg": PANEL, "fg": INK,
+              "activebackground": SEL_BG, "activeforeground": INK,
+              # S02：禁用项以前没设，深色底上会落到系统灰；统一降到 FAINT
+              "disabledforeground": FAINT,
+              # selectcolor 只对 checkbutton/radiobutton 项生效，不设会画成浅色块
+              "selectcolor": PANEL,
+              "bd": 0, "relief": "flat", "activeborderwidth": 0}
+        m = tk.Menu(parent if parent is not None else self.root, **kw)
+        return m
 
     def _init_fonts(self):
         fams = set(tkfont.families())
@@ -2010,28 +2593,38 @@ class App:
             self._menu_font = ("Microsoft YaHei UI", 10)
 
         def _menu(parent):
-            m = tk.Menu(parent, tearoff=0)
+            # S02：内嵌这套模板原来只 `tk.Menu(parent, tearoff=0)` + 设字体，
+            # 底色/悬停/禁用全靠系统默认。现在统一走 self._menu() 工厂。
+            m = self._menu(parent)
             try:
                 m.configure(font="{%s} %d" % self._menu_font)
             except Exception:
                 pass
             return m
 
-        bar = tk.Menu(self.root)
+        # S02：菜单栏那条（Windows 顶层）由系统绘制，颜色参数可能不生效——
+        # 这是已知限制，已登记在手册「设置 → 主题」页；下拉子菜单是 Tk 画的，能主题化。
+        bar = self._menu(self.root)
         try:
             bar.configure(font="{%s} %d" % self._menu_font)
         except Exception:
             pass
         self.root.configure(menu=bar)
 
-        # 菜单项一律不带省略号：省略号在 Windows 里表示「后面还有一步」，
-        # 这里每一项都是当场执行，写成「打开文件…」等于骗用户再点一次。
+        # T14（质检报告第6章）：省略号按 Windows 惯例走——会弹出选择框/二级对话框的
+        # 动作加「…」（打开文件…、添加文件夹…），当场执行的不加（清空列表、退出）。
+        # 原先注释写「一律不带省略号」，而规则窗、红头页又带着「…」，两头不一致；
+        # 现在统一成「弹框才带」，注释也跟着改成这句。
         m_file = _menu(bar)
-        m_file.add_command(label="打开文件", accelerator="Ctrl+O",
+        m_file.add_command(label="打开文件…", accelerator="Ctrl+O",
                            command=self.add_files)
-        m_file.add_command(label="添加文件夹", accelerator="Ctrl+Shift+O",
+        m_file.add_command(label="添加文件夹…", accelerator="Ctrl+Shift+O",
                            command=self.add_folder)
         m_file.add_separator()
+        # O10：任务中心放在「文件」组里紧邻输出目录——它回答的是
+        # 「我刚排的那批去哪了」，与文件同属"东西在哪"这一类。
+        m_file.add_command(label="任务中心…", accelerator="Ctrl+T",
+                           command=self.open_task_center)
         m_file.add_command(label="打开输出文件夹", command=self._open_out)
         m_file.add_command(label="清空列表", command=self.clear_files)
         m_file.add_separator()
@@ -2085,7 +2678,7 @@ class App:
         m_help.add_command(label="检查更新", command=self.check_updates)
         m_help.add_separator()
         m_help.add_command(label="关于文稿台", command=self.open_about)
-        m_help.add_command(label="导出诊断包", command=self.export_diag)
+        m_help.add_command(label="导出诊断包…", command=self.export_diag)
         bar.add_cascade(label="帮助", menu=m_help)
 
         # 快捷键只在主窗生效：弹窗自己会在 <Escape> 上退，别让 Ctrl+O 在弹窗里也弹文件框
@@ -2096,9 +2689,41 @@ class App:
                         ("<F7>", self.open_font_panel),
                         ("<Control-r>", self.open_rules),
                         ("<Control-comma>", self.open_settings),
+                        ("<Control-t>", self.open_task_center),
                         ("<F1>", self.open_manual),
                         ("<Control-l>", self._toggle_log)):
             self.root.bind(seq, lambda e, f=fn: (f(), "break")[1])
+
+    def open_task_center(self):
+        """文件 → 任务中心 / Ctrl+T（O10）。"""
+        return TASKUI.open_window(self)
+
+    def _maybe_resume_hint(self):
+        """启动时的未完成作业提示（O14 整改项②）。
+
+        **只提示，不自动跑**：报告原文要求「不要自动开始执行」。
+        这里也不往主窗加任何常驻控件——主窗几何基线是冻结的（271 个控件），
+        加一条提示条会把后面所有同级序号整体平移。所以提示走「日志一行 +
+        右下角轻提示」，真要处理时点「任务中心」。
+        """
+        if globals().get("DISABLE_RESUME_HINT"):
+            return
+        try:
+            jobs = TASK.unsettled()
+        except Exception:
+            return
+        if not jobs:
+            return
+        job = jobs[0]
+        n = len(TASK.settle_plan(job))
+        if not n:
+            return
+        self._log("发现未完成批次 %s：%d 项待处理（任务中心可继续，不会自动开始）"
+                  % (job.id, n), "err")
+        try:
+            self.toast.show("上次有一批没排完（%d 项），任务中心可继续" % n, "warn")
+        except Exception:
+            pass
 
     def _check_best(self):
         """F6：选中了就校验那一份，没选就校验列表里第一份已排的"""
@@ -2163,7 +2788,12 @@ class App:
             w, h = min(1120, sw - 60), min(760, sh - 100)
             x = max(0, (sw - w) // 2)
             y = max(0, (sh - h) // 3)
+            # 先摆尺寸再定最小尺寸，中间必须真腾挪一次：窗口此刻尚未映射，
+            # Tk 会把「待生效的 geometry」与随后设置的 minsize 合并处理，宽度
+            # 被夹回 minsize（实测 1120 → 950）。中间的 update_idletasks 让
+            # geometry 先落地，minsize 才是纯下限、不再改写尺寸。
             fit_size(win, w, h, x, y)
+            win.update_idletasks()
             win.minsize(self.px(760), self.px(560))
         except Exception:
             pass
@@ -2201,6 +2831,24 @@ class App:
         except Exception:
             pass
         return False
+
+    def _startup_sweep(self):
+        """启动时的两件小事（O14/O15），都不打扰用户。
+
+        1. 清掉超过 24 小时的临时目录——只删本程序前缀命名的，正在用的跳过；
+        2. 提示未完成批次（有的话）。
+        放在 `after(300)` 里跑：启动瞬间抢主线程去扫 temp 会让窗口白一下。
+        """
+        try:
+            got = P.cleanup_stale_temp(min_age_hours=24)
+            if got.get("removed"):
+                self._log("清理陈旧临时目录 %d 个" % len(got["removed"]), "dim")
+        except Exception:
+            pass
+        try:
+            self._maybe_resume_hint()
+        except Exception:
+            pass
 
     def _maybe_show_manual(self):
         """启动时自动展示用户手册：
@@ -2314,6 +2962,7 @@ class App:
                                       bg=PAPER, cursor="hand2")
         self.fontbar_close.pack(side="right", padx=(self.sp("s2"), 0))
         self.fontbar_close.bind("<Button-1>", lambda e: self._hide_fontbar())
+        Tooltip(self.fontbar_close, "关闭这条提示", self)
         self._fontbar_btn = self._button(fb, "装字体", self.open_font_panel,
                                          level="text", size="s")
         self._fontbar_btn.pack(side="right", padx=(self.px(6), 0))
@@ -2371,6 +3020,23 @@ class App:
         self.root.bind("<Control-O>", lambda e: self.add_files())
         self.root.bind("<Control-Return>", lambda e: self.start())
         self.root.bind("<F11>", lambda e: (self.toggle_fullscreen(), "break")[1])
+        # S10 ④：Ctrl+= / Ctrl+- / Ctrl+0 缩放快捷键。
+        # 三个键都走 PreviewPane 的同一个落点（zoom_step / zoom_reset），
+        # 所以快捷键、± 按钮、滑块、百分比输入四处状态永远一致。
+        # 注意 `=` 与 `+` 是两个 keysym（不按 Shift 打不出 +），两个都要绑；
+        # 小键盘的 + / - 同理（KP_Add / KP_Subtract），笔记本用户常用。
+        for seq in ("<Control-equal>", "<Control-plus>", "<Control-KP_Add>"):
+            try:
+                self.root.bind(seq, lambda e, d=1: self._zoom_key(d))
+            except Exception:
+                pass
+        for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
+            try:
+                self.root.bind(seq, lambda e: self._zoom_key(-1))
+            except Exception:
+                pass
+        self.root.bind("<Control-Key-0>", lambda e: self._zoom_reset())
+        self.root.bind("<Control-KP_0>", lambda e: self._zoom_reset())
         self.root.bind("<Escape>", self._on_escape)
         self.root.bind("<Alt-Left>", lambda e: self._alt_step(-1))
         self.root.bind("<Alt-Right>", lambda e: self._alt_step(1))
@@ -2389,6 +3055,20 @@ class App:
             self.root.bind_all(seq, self._wheel_router, add="+")
 
     # ---------------------------------------------------------------- 滚轮派发
+    def _zoom_key(self, d):
+        """S10 ④：Ctrl+= / Ctrl+- 的入口。预览还没建时静默忽略（不抛给用户看）"""
+        pv = getattr(self, "pv", None)
+        if pv is None:
+            return "break"
+        return pv.zoom_key(d)
+
+    def _zoom_reset(self):
+        """S10 ④：Ctrl+0 回整页"""
+        pv = getattr(self, "pv", None)
+        if pv is None:
+            return "break"
+        return pv.zoom_reset()
+
     def _wheel_router(self, event):
         """把滚轮派发给指针下面那个可滚区（左栏文件列表、右栏各页）。
 
@@ -2728,6 +3408,7 @@ class App:
                                      bg=PAPER, cursor="hand2")
         self.search_clear.pack(side="left", padx=(self.px(4), self.px(2)))
         self.search_clear.bind("<Button-1>", lambda e: self._clear_search())
+        Tooltip(self.search_clear, "清空搜索", self)
         self.search_row.grid_remove()
         try:
             self.search_var.trace_add("write", self._on_search)
@@ -2770,13 +3451,13 @@ class App:
         # 单栏模式下「添加文件」已经在上面那条入口里，这里只留「更多」，
         # 免得同一屏出现两颗一模一样的按钮（v3.5 之前正是两颗）。
         self.more_menu = self._menu(ops)
-        self.more_menu.add_command(label="添加文件夹", command=self.add_folder)
+        self.more_menu.add_command(label="添加文件夹…", command=self.add_folder)
         self.more_menu.add_separator()
         self.more_menu.add_command(label="打开输出文件夹", command=self._open_out)
         self.more_menu.add_command(label="重新开始", command=self.reset_all)
         self.more_menu.add_separator()
         self.more_menu.add_command(label="清空列表", command=self.clear_files)
-        b = self._button(ops, "更多", None, level="secondary", size="s",
+        b = self._button(ops, "更多 ▾", None, level="secondary", size="s",
                          surface=PAPER, width=5)
         b.grid(row=0, column=0 if inline else 1,
                sticky="e" if inline else "e", padx=(self.sp("s2"), 0))
@@ -2784,7 +3465,8 @@ class App:
             b.grid_configure(sticky="w")
         b.bind("<Button-1>", lambda e: self._popup(self.more_menu, b), add="+")
         b.configure(cursor="hand2")
-        Tooltip(b, "加文件夹、打开输出目录、重新开始、清空列表", self)
+        # T15：tooltip 用菜单项原名，「打开输出目录」是旧短名
+        Tooltip(b, "添加文件夹、打开输出文件夹、重新开始、清空列表", self)
         if inline:
             ops.grid_remove()   # 单栏时这一行整块不占位：入口与计数行已经把这页说完了
         # 兼容旧引用：输出目录这块不再有独立按钮，状态由 _open_out 自己判断
@@ -2946,8 +3628,9 @@ class App:
         if f is None:
             return
         cur = self.overrides.get(f["path"], {})
-        m = tk.Menu(self.root, tearoff=0, font=self.f_ui_s, bg=PANEL, fg=INK,
-                    activebackground=HAIR, activeforeground=INK, bd=0)
+        # S02：走统一工厂（原来是手写 tk.Menu + activebackground=HAIR，
+        # 与「更多」菜单的 SEL_BG 不一致）
+        m = self._menu()
         if i in cur:
             m.add_command(label="恢复自动判定",
                           command=lambda: self._set_kind(i, None))
@@ -3101,6 +3784,19 @@ class App:
         self._check(r1, "同时导出 PDF", self.to_pdf).pack(side="left")
         self._check(r1, "完成后打开目录", self.open_after).pack(side="left", padx=(self.sp("s4"), 0))
 
+        # O10：输出命名模板。放在输出组最上面——用户想「按文号归档」时
+        # 第一眼要看到的是名字规则，而不是 PDF 开关。
+        nr, ncell = self._label_row(parent, "文件命名")
+        nr.pack(fill="x", pady=(self.sp("s3"), 0), **pad)
+        self.name_entry = self._entry(ncell, self.name_rule, 26)
+        self.name_entry.pack(side="left")
+        self.name_preview = tk.Label(parent, text="", font=self.f_ui_xs, fg=FAINT,
+                                     bg=PANEL, anchor="w", justify="left",
+                                     wraplength=p(386))
+        self.name_preview.pack(fill="x", padx=p(18), pady=(p(3), 0))
+        self.name_rule.trace_add("write", lambda *a: self._paint_name_rule())
+        self._paint_name_rule()
+
         r2 = tk.Frame(parent, bg=PANEL)
         r2.pack(fill="x", pady=(self.px(6), 0), **pad)
         self._check(r2, "指定目录", self.use_custom_dir).pack(side="left")
@@ -3176,7 +3872,12 @@ class App:
         self.storage_lbl.pack(fill="x")
         # 迭代8：占用可见 + 一键清理。只清 cache/temp 里的预览与非最终版中间文件，
         # 设置、排版历史、日志都留着（见 P.cleanup_cache）。
-        # 迭代18：缓存占用长文案已去掉（质检：文字与留白过多），只留下面的清理按钮。
+        # 迭代18：删掉过一次长文案（质检：文字与留白过多）。O19 恢复成两行紧凑摘要：
+        # 只有「多少 MB / 最近一次排版多久」两个数，不写解释句；取不到就整行不显示。
+        self.cache_lbl = tk.Label(parent, text="", font=self.f_ui_xs,
+                                  fg=FAINT, bg=PANEL, anchor="w", justify="left")
+        self.cache_lbl.pack(fill="x", padx=p(18), pady=(0, p(2)))
+        self._refresh_cache_lbl()
         srow = tk.Frame(parent, bg=PANEL)
         srow.pack(fill="x", padx=p(18), pady=(0, p(4)))
         # 迭代18：四个按钮样式统一（同一层级 secondary、同一尺寸 s），不再一个红底两个红字
@@ -3191,6 +3892,50 @@ class App:
                      level="secondary", size="s").pack(side="left")
         self._button(srow2, "恢复默认位置", self._reset_data_root,
                      level="secondary", size="s").pack(side="left", padx=(p(8), 0))
+        # O19：慢操作日志开关。默认关；打开后只记超过 1 秒的操作，
+        # 单文件 512KB 封顶（超了轮转一次），不会变成无人看管的增长点。
+        # `_check` 不接受 command，所以照 name_rule 的做法用 trace 监听变量。
+        prow = tk.Frame(parent, bg=PANEL)
+        prow.pack(fill="x", padx=p(18), pady=(0, p(16)))
+        self._check(prow, "记录慢操作日志（排查卡顿用，>1 秒才记）",
+                    self.perf_log).pack(side="left")
+        self.perf_log.trace_add("write", lambda *a: self._toggle_perf_log())
+
+    def _toggle_perf_log(self):
+        """O19：把开关真的落到 gw_perf 上，并顺手写一次设置。
+
+        不写设置的话，用户开了开关、重启后又变回关——那种「设了不生效」
+        比没有这个开关更让人火大。
+        """
+        on = bool(self.perf_log.get())
+        try:
+            from wengao.infra import gw_perf as _PF
+            _PF.enable(on)
+        except Exception as ex:
+            self._notify("性能日志开关没生效：%s" % ex, "err")
+            return
+        self.save_settings()
+        self._notify("已开启慢操作日志：%s" % _PF.log_path() if on else "已关闭慢操作日志",
+                     "ok" if on else "dim")
+
+    def _paint_name_rule(self):
+        """命名模板的实时预览与就地报错（O10）。
+
+        边输边判，不合法的原因直接写在输入框下面——比「点了确定才弹一句
+        『命名含非法字符』」好排查得多，用户当场就知道哪个字符不行。
+        """
+        lbl = getattr(self, "name_preview", None)
+        if lbl is None:
+            return
+        tpl = self.name_rule.get()
+        ok, why = NAMING.check(tpl)
+        if not ok:
+            lbl.configure(text="%s。可用的占位符：%s"
+                               % (why, " ".join("{%s}" % k for k in
+                                                ("原名", "文号", "日期", "时间", "标准", "序号"))),
+                          fg=SEAL)
+            return
+        lbl.configure(text="示例：%s" % NAMING.preview(tpl, self.preset_key), fg=FAINT)
 
     def _label_row(self, parent, text):
         """「标签 + 控件」一行：标签列定宽（按实测字宽）、控件左接同一起线。
@@ -3405,6 +4150,9 @@ class App:
         self._section(self.adv, "页面")
         mrow = tk.Frame(self.adv, bg=PANEL)
         mrow.pack(fill="x", **pad)
+        # R10：记下四个边距输入框，样式非法时把对应框描红
+        if not hasattr(self, "_margin_boxes"):
+            self._margin_boxes = {}
         for i, (key, label) in enumerate((("top", "上"), ("bottom", "下"),
                                           ("left", "左"), ("right", "右"))):
             cell = tk.Frame(mrow, bg=PANEL)
@@ -3412,8 +4160,9 @@ class App:
                       pady=(0, self.sp("s2")) if i < 2 else 0)
             tk.Label(cell, text=label, font=self.f_ui_s, fg=MUTED, bg=PANEL,
                      width=2, anchor="w").pack(side="left")
-            self._numfield(cell, self.margin_vars[key], 2, "mm").pack(
-                side="left", padx=(self.sp("s1"), self.sp("s4")))
+            box = self._numfield(cell, self.margin_vars[key], 2, "mm")
+            box.pack(side="left", padx=(self.sp("s1"), self.sp("s4")))
+            self._margin_boxes[key] = box
 
         prow_pos = tk.Frame(self.adv, bg=PANEL)
         prow_pos.pack(fill="x", pady=(self.sp("s2"), 0), **pad)
@@ -3701,9 +4450,19 @@ class App:
             except Exception:
                 pass
             return win
-        win = self._sheet("设置", 720)
+        # S05：设置窗原来是固定 720 宽、不可调整——11 张主题卡在 720 里偏挤，
+        # 150% 缩放下页脚按钮容易被挤出可视区。改成可调整大小并记住几何：
+        # 默认 780×640（比原来宽一档），下限 680×520，超出屏幕自动夹回工作区。
+        win = self._sheet("设置", 780, 640, resizable=True, remember="settings",
+                          exact=True, minsize=(680, 520))
         self.settings_win = win
         pad = self.sp("s5")
+
+        # S06：设置窗现在可调整大小，也该有统一的窗口控制入口。
+        # 头部只放一颗图标按钮（与规则/校验/手册同一套），双击头部或 F11 同效。
+        win_head = tk.Frame(win, bg=PAPER)
+        win_head.pack(fill="x", padx=pad, pady=(self.sp("s3"), 0))
+        self._sheet_toolwin(win, win_head, f11=True, tip_zoom="最大化设置窗")
 
         # 标题栏已经写了「设置」，窗内不再放一个大字标题和一条红线
         body = tk.Frame(win, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
@@ -3732,6 +4491,8 @@ class App:
         pages.columnconfigure(0, weight=1)
         self.settings_pages = pages
         self.settings_views = {}
+        # S04 ⑤：记住每页的 Scroll 对象，换主题重建前后要按它恢复滚动位置
+        self.settings_scrolls = {}
         page_h = self.px(470)
         for key, builder in (("theme", self._build_settings),
                              ("output", self._build_output_page),
@@ -3749,6 +4510,7 @@ class App:
             # 尾巴留一格：滚到底时最后一行不贴边
             tk.Frame(sc.inner, bg=PANEL, height=self.px(8)).pack(fill="x")
             self.settings_views[key] = holder
+            self.settings_scrolls[key] = sc
         self._settings_goto(getattr(self, "settings_page", "theme") or "theme")
         # 页脚只留一条退路：外观改坏了能一键回到默认（0 颗主按钮是允许的）
         self._sheet_foot(win, body, cancel_text="关闭",
@@ -3758,7 +4520,70 @@ class App:
         win.bind("<Escape>", lambda e: self.close_settings())
         win.protocol("WM_DELETE_WINDOW", self.close_settings)
         self._sheet_done(win)
+        # S04 ⑤：把换主题前记下的滚动位置贴回来。放在 add="+" 的 idle 里做：
+        # 此时 inner 的 <Configure> 都跑完了，scrollregion 是真的，moveto 才生效
+        # （早一格调 moveto，scrollregion 还是旧/空的，等于没滚）。
+        self.root.after_idle(lambda: self._restore_settings_scroll())
         return win
+
+    def _snapshot_settings_scroll(self):
+        """S04 ⑤：换主题前把每页的滚动位置与当前焦点卡存下来。
+
+        `_rebuild()` 会把包括设置窗在内的全部子控件销毁，重建后的新 Canvas
+        天然停在顶部——用户点了靠下的主题，视野会跳回顶部，得重新滚。
+        记的是 `yview()[0]`（0–1 的比例，与像素无关），窗口尺寸变了也照样对得上。
+        """
+        out = {}
+        for key, sc in (getattr(self, "settings_scrolls", None) or {}).items():
+            try:
+                cv = sc.canvas
+                bbox = cv.bbox("all")
+                # 内容没超高就别记（记了也是 0，还会在恢复时做无用的 moveto）
+                if not bbox or bbox[3] - bbox[1] <= cv.winfo_height():
+                    out[key] = 0.0
+                else:
+                    out[key] = float(cv.yview()[0])
+            except Exception:
+                out[key] = 0.0
+        return out
+
+    def _restore_settings_scroll(self):
+        """S04 ⑤：恢复换主题前的滚动位置，并保证当前选中的主题卡在可视区内。
+
+        优先「让选中卡可见」而不是死板贴回那个比例：从 780 宽拉到 1500 宽时，
+        同一个比例对应的内容位置变了，硬贴比例反而会把选中卡滚出视野。
+        """
+        tops = getattr(self, "settings_scrolls", None) or {}
+        sc = tops.get("theme")
+        if sc is None:
+            return
+        saved = getattr(self, "_settings_scroll_saved", None)
+        try:
+            cv = sc.canvas
+            if saved is not None:
+                cv.yview_moveto(max(0.0, min(1.0, saved)))
+                try:
+                    cv.update_idletasks()
+                except Exception:
+                    pass
+            # 再把选中卡夹进可视区（比例与像素不一致时以「看得见」为准）
+            key = getattr(self, "settings_focus", None)
+            if key is None or key not in getattr(self, "theme_cards", {}):
+                key = self.theme_key
+            card = (getattr(self, "theme_cards", {}).get(key) or (None,))[0]
+            if card is None:
+                return
+            inner_y = card.winfo_rooty() - sc.inner.winfo_rooty()
+            ch = cv.winfo_height()
+            bbox = cv.bbox("all")
+            total = (bbox[3] - bbox[1]) if bbox else 0
+            if total <= ch or ch <= 0:
+                return
+            top = cv.canvasy(0)
+            if inner_y < top or inner_y + card.winfo_height() > top + ch:
+                cv.yview_moveto(max(0.0, min(1.0, (inner_y - ch // 4) / float(total))))
+        except Exception:
+            pass
 
     def _reset_appearance(self):
         """外观改花了的退路：主题回宣纸、动效回跟随系统，不动排版配置。"""
@@ -3835,11 +4660,15 @@ class App:
             pass
 
     def _build_settings(self, parent):
-        """设置窗「主题」页：上面 2×2 四宫格换外观，下面动效三选。
+        """设置窗「主题」页：上面双列主题卡（迷你界面预览），下面动效三选。
 
-        每格画的是**这套主题自己的颜色**（不是当前主题的颜色），所以并排看就能比出差别；
+        每张卡画的是**这套主题自己的颜色与风格**（不是当前主题的颜色）：顶栏、侧栏
+        选中条、两行正文、一个主按钮、一个分段/复选示意、一个强调色块——并排看就能
+        比出差别，而不是只看一块 40×24 的色板猜。
+
         选中只改描边与对勾，不改任何尺寸——换主题、换选中都不许动布局，
-        几何回归靠这条（`tests/ui_geometry.py`）。
+        几何回归靠这条（`tests/ui_geometry.py`）。卡内的「当前」徽标与强调描边都画在
+        Canvas 里（内部叠层），因此选中态对布局零影响。
         """
         p = self.px
         pad = {"padx": p(18)}
@@ -3872,29 +4701,33 @@ class App:
                 col = 0
                 last_group = grp
             pal = T.theme(key, dark)
-            card = tk.Frame(grid, bg=PANEL, highlightthickness=1, highlightbackground=LINE,
-                            cursor="hand2", takefocus=1)
+            st = T.theme_style(key)
+            card = tk.Frame(grid, bg=PANEL, cursor="hand2", takefocus=1)
             card.grid(row=gr, column=col, sticky="nsew",
                       padx=(0, p(5)) if col == 0 else (p(5), 0),
                       pady=(0, p(5)))
-            sw = tk.Canvas(card, width=p(40), height=p(24), bg=PANEL,
-                           highlightthickness=0, bd=0)
-            sw.pack(side="left", padx=(p(7), 0), pady=p(7))
-            T.rounded_rect(sw, 0, 0, p(40), p(24), r=T.RADIUS["md"],
-                           fill=pal["bg"], outline=pal.get("border") or pal["line"])
-            T.rounded_rect(sw, 3, 3, p(13), p(21), r=T.RADIUS["sm"],
-                           fill=pal["surface2"], outline="")
-            T.rounded_rect(sw, p(16), 5, p(37), 8, r=1.5,
-                           fill=pal["text_faint"], outline="")
-            T.rounded_rect(sw, p(16), 11, p(31), 14, r=1.5,
-                           fill=pal["text_faint"], outline="")
-            T.rounded_rect(sw, p(16), 17, p(26), 20, r=1.5,
-                           fill=pal["accent"], outline="")
-            tk.Label(card, text=label, font=self.f_ui_s, fg=INK, bg=PANEL).pack(
-                side="left", padx=(p(8), 0))
-            mark = tk.Label(card, text="", font=self.f_ui_bs, fg=SEAL, bg=PANEL, width=2)
-            mark.pack(side="right", padx=(0, p(7)))
-            self.theme_cards[key] = (card, mark)
+            # S04：选中描边改为「卡内 2px 内描边」（Canvas 叠层），不用 Frame 的
+            # highlightthickness——后者一改厚度就把卡片撑大 1px，几何基线立刻动。
+            # 卡片本身不再有外框，边框全部由 Canvas 画，选中/未选中尺寸完全一致。
+            sw = tk.Canvas(card, width=CARD_W, height=CARD_H, bg=PANEL,
+                           highlightthickness=0, bd=0, cursor="hand2")
+            sw.pack(anchor="w", padx=(p(7), 0), pady=(p(7), 0))
+            self._draw_theme_mini(sw, pal, st, key)
+            name_row = tk.Frame(card, bg=PANEL)
+            name_row.pack(anchor="w", fill="x", padx=(p(7), p(6)), pady=(p(5), 0))
+            tk.Label(name_row, text=label, font=self.f_ui_s, fg=INK, bg=PANEL,
+                     anchor="w").pack(side="left")
+            mark = tk.Label(name_row, text="", font=self.f_ui_bs, fg=SEAL, bg=PANEL,
+                            width=2)
+            mark.pack(side="right")
+            # S04 ③：主题名下一行给 12–18 字的身份说明，比只看色板更能说清差别
+            tk.Label(card, text=THEME_BLURB.get(key, ""), font=self.f_ui_xs, fg=MUTED,
+                     bg=PANEL, anchor="w", justify="left",
+                     wraplength=CARD_W + p(14)).pack(anchor="w", fill="x",
+                                                    padx=(p(7), p(6)),
+                                                    pady=(p(2), p(7)))
+            # 徽标（当前 / 分组）画在 Canvas 上，不占布局
+            self.theme_cards[key] = (card, mark, sw)
             self._bind_card(card, key)
             col += 1
             if col == 2:
@@ -4033,10 +4866,12 @@ class App:
         box.pack(fill="x", pady=(p(18), 0), **pad)
         tk.Label(box, text="诊断", font=self.f_song_xl, fg=INK, bg=PANEL,
                  anchor="w").pack(fill="x")
-        tk.Label(box, text="排错了让程序把现场打成一个压缩包", font=self.f_ui_xs,
+        # T19：副标题、正文、列表、脚注原来把「导出到哪 / 发给谁 / 不上传」
+        # 说了两到三遍。现在副标题只给用途，正文一次讲清导出与去向，脚注删掉。
+        tk.Label(box, text="导出诊断包，用于排查排版异常", font=self.f_ui_xs,
                  fg=MUTED, bg=PANEL, anchor="w").pack(fill="x", pady=(p(4), 0))
-        tk.Label(parent, text="遇到排版异常或程序报错时，点下面按钮导出诊断包，"
-                              "连同问题描述发给支持人员。",
+        tk.Label(parent, text="问题复现后点下方按钮导出，连同问题描述发给技术支持。"
+                              "诊断包保存为 .zip，只存在你选的位置，程序不会上传数据。",
                  font=self.f_ui_s, fg=INK, bg=PANEL, anchor="w", justify="left",
                  wraplength=p(360)).pack(fill="x", pady=(p(14), p(10)), **pad)
         self._button(parent, "导出诊断包", self.export_diag,
@@ -4047,17 +4882,13 @@ class App:
                      ("规则", "当前排版规则与字距参数"),
                      ("批次", "最近的排版任务记录"),
                      ("日志", "运行日志与报错信息"),
-                     ("稿件", "属性摘要与首段前 40 字（不含全文正文）"),
-                     ("不外传", "只保存到你选的位置，程序不会上传数据")):
+                     ("稿件", "属性摘要与首段前 40 字（不含全文正文）")):
             row = tk.Frame(parent, bg=PANEL)
             row.pack(fill="x", pady=(0, p(6)), **pad)
             tk.Label(row, text=k, font=self.f_ui_xs, fg=FAINT, bg=PANEL, width=7,
                      anchor="w").pack(side="left")
             tk.Label(row, text=v, font=self.f_ui_xs, fg=MUTED, bg=PANEL,
                      anchor="w", justify="left", wraplength=p(300)).pack(side="left")
-        tk.Label(parent, text="诊断包保存为 .zip，位置由你在保存对话框里选。",
-                 font=self.f_ui_xs, fg=FAINT, bg=PANEL, anchor="w",
-                 justify="left", wraplength=p(360)).pack(fill="x", pady=(p(10), p(4)), **pad)
 
     def _build_settings_about(self, parent):
         """设置窗「关于」页：这是什么、什么版本、什么条件能用。不写宣传语。
@@ -4103,7 +4934,7 @@ class App:
                  wraplength=p(360)).pack(fill="x", pady=(p(3), p(4)), **pad)
 
     def export_diag(self):
-        """把环境、规则、批次、日志、当前稿件摘要打成一个 zip——排错了让用户一键给全料"""
+        """把环境、规则、作业、日志、当前稿件摘要打成一个 zip——排错了让用户一键给全料"""
         try:
             docs = [f["path"] for f in self.files[:3] if f.get("path")]
             try:
@@ -4121,15 +4952,135 @@ class App:
             if not target:
                 return
             out = DG.build(out_zip=target, docs=docs, log_text=log_text,
-                           journal_path=getattr(self, "journal_path", ""),
+                           job_id=getattr(getattr(self, "current_job", None), "id", ""),
                            cfg=dict(E.PRESETS.get(self.preset_key or "gb9704", {})))
             self._log("诊断包：%s" % out, "ok")
             self._notify("诊断包已保存到 %s" % os.path.basename(out), "ok")
         except Exception as exc:
             self._log("诊断包生成失败：%s" % exc, "err")
 
+    def _draw_theme_mini(self, cv, pal, st, key):
+        """S04 ①：在一张 140×86 的卡里画「这套主题的小界面」。
+
+        画的内容依次是：顶栏（标题条 + 三颗窗口点）、左侧栏（含一条选中项）、
+        右侧两行正文、一个主按钮、一个分段/复选示意、一块强调色。
+        全部用这套主题自己的色与风格令牌（圆角/描边厚度/选中形状/装饰），
+        所以并排看能一眼分出「方正」「圆润」「极光」「高对比」的差别，
+        而不是只看一块色板猜。
+
+        硬约束：所有图元都画在 Canvas 内，Canvas 尺寸由 CARD_W/CARD_H 固定，
+        不出现子控件、不改请求尺寸——几何基线与换卡前完全一致。
+        """
+        p = self.px
+        w, h = CARD_W, CARD_H
+        R = st.get("radius") or {}
+        r_lg = R.get("lg", 6)
+        r_sm = R.get("sm", 3)
+        bw = 1 if st.get("border", 1) < 2 else 2
+        cv.delete("all")
+        # 底：整卡的面
+        T.rounded_rect(cv, 0, 0, w, h, r=r_lg, fill=pal["bg"],
+                       outline=pal.get("border") or pal["line"], width=bw)
+        # 左栏（宽 34）：与正文之间一条 hair
+        T.rounded_rect(cv, 1, 1, 34, h - 1, r=max(0, r_lg - 1),
+                       fill=pal["surface2"], outline="")
+        cv.create_line(34, 2, 34, h - 2, fill=pal["hair"])
+        # 左栏三项：第一项选中（按主题的选中形状画：bar/underline/pill/block）
+        sel_mode = st.get("selection", "bar")
+        for i in range(3):
+            y0 = 16 + i * 14
+            y1 = y0 + 8
+            on = (i == 0)
+            if on:
+                if sel_mode == "bar":
+                    cv.create_rectangle(4, y0 - 1, 6, y1 + 1, fill=pal["accent"],
+                                        outline="")
+                    T.rounded_rect(cv, 8, y0, 31, y1, r=r_sm,
+                                   fill=pal["surface"], outline="")
+                elif sel_mode == "underline":
+                    cv.create_line(7, y1 + 1, 31, y1 + 1, fill=pal["accent"], width=2)
+                    T.rounded_rect(cv, 7, y0, 31, y1, r=r_sm,
+                                   fill=pal["surface"], outline="")
+                elif sel_mode == "pill":
+                    T.rounded_rect(cv, 5, y0 - 1, 31, y1 + 1, r=(y1 - y0) / 2.0 + 1,
+                                   fill=pal["accent"], outline="")
+                else:      # block：高对比整块实色 + 反白文字
+                    cv.create_rectangle(3, y0 - 1, 32, y1 + 1, fill=pal["accent"],
+                                        outline=pal["accent"])
+                # 选中项的「字」：实心底上用反白，其余用次文色
+                if sel_mode in ("pill", "block"):
+                    cv.create_line(10, y0 + 4, 27, y0 + 4, fill=pal["on_accent"], width=2)
+                else:
+                    cv.create_line(10, y0 + 4, 27, y0 + 4, fill=pal["text"], width=2)
+            else:
+                cv.create_line(8, y0 + 4, 28, y0 + 4, fill=pal["text_faint"], width=2)
+        # 顶部标题条（这套主题的顶栏）
+        T.rounded_rect(cv, 36, 5, w - 6, 15, r=r_sm, fill=pal["surface"], outline="")
+        cv.create_line(40, 10, 40 + 34, 10, fill=pal["text"], width=2)
+        # 右上三颗窗点（高对比下用实边方点，看得出形状）
+        dot = pal["text_faint"]
+        for i in range(3):
+            cx = w - 26 + i * 7
+            if bw >= 2:
+                cv.create_rectangle(cx - 1, 8, cx + 2, 11, fill=dot, outline="")
+            else:
+                cv.create_oval(cx - 1.5, 7.5, cx + 1.5, 10.5, fill=dot, outline="")
+        # 正文两行 + 一行短行
+        body = pal["doc_text"] if pal.get("paper") == pal.get("surface") else pal["text"]
+        cv.create_line(40, 24, w - 12, 24, fill=body, width=2)
+        cv.create_line(40, 31, w - 24, 31, fill=body, width=2)
+        cv.create_line(40, 38, w - 40, 38, fill=pal["text_faint"], width=2)
+        # 主按钮（实心强调）+ 次按钮（描边）
+        T.rounded_rect(cv, 40, 46, 40 + 40, 60, r=r_sm, fill=pal["accent"], outline="")
+        cv.create_line(48, 53, 40 + 32, 53, fill=pal["on_accent"], width=2)
+        T.rounded_rect(cv, 40 + 44, 46, 40 + 44 + 30, 60, r=r_sm, fill=pal["surface"],
+                       outline=pal.get("border") or pal["line"], width=bw)
+        cv.create_line(40 + 50, 53, 40 + 44 + 24, 53, fill=pal["text_muted"], width=2)
+        # 分段/复选示意：两格分段 + 一个勾选框
+        T.rounded_rect(cv, 40, 66, 40 + 26, 78, r=r_sm, fill=pal["surface"],
+                       outline=pal.get("border") or pal["line"], width=1)
+        T.rounded_rect(cv, 41, 67, 40 + 12, 77, r=max(0, r_sm - 1),
+                       fill=pal["seg_on"] if pal.get("seg_on") else pal["surface2"],
+                       outline="")
+        cv.create_line(44, 72, 40 + 22, 72, fill=pal["text"], width=2)
+        # 复选：方框 + 勾
+        cv.create_rectangle(40 + 32, 67, 40 + 41, 76,
+                            outline=pal["line_strong"] if "line_strong" in pal
+                            else (pal.get("border_strong") or pal["line"]),
+                            fill=pal["surface"], width=1)
+        cv.create_line(40 + 34, 71, 40 + 36, 74, 40 + 40, 68,
+                       fill=pal["accent"], width=1.6)
+        # 右下强调色块（这套主题的「印泥」）
+        T.rounded_rect(cv, w - 26, 64, w - 8, 78, r=r_sm, fill=pal["accent"],
+                       outline="")
+        # 装饰层：极光带 / 纸纹 / 顶部高光（S03 令牌，画在最上面一层薄片）
+        orn = st.get("ornament", "none")
+        try:
+            if orn == "aurora":
+                cv.create_line(2, h - 3, w - 2, h - 3, fill=pal["accent"], width=2)
+                cv.create_line(2, h - 6, w - 2, h - 6,
+                               fill=pal["surface2"], width=1)
+            elif orn == "glass_sheen":
+                cv.create_line(6, 2, w - 6, 2, fill=pal["surface"], width=2)
+            elif orn == "seal_stamp":
+                cv.create_rectangle(w - 14, 2, w - 4, 5, fill=pal["accent"], outline="")
+        except Exception:
+            pass
+        # 顶部徽标（分组 / 当前）：画在 Canvas 左上角内侧，不占布局
+        grp = T.group_of(key)
+        tag_fg = pal["on_accent"] if bw >= 2 else pal["text_muted"]
+        tag_bg = pal["accent"] if bw >= 2 else pal["surface"]
+        tw = max(18, len(grp) * 11 + 6)
+        T.rounded_rect(cv, 3, 3, 3 + tw, 14, r=2, fill=tag_bg,
+                       outline=pal.get("border") or pal["line"], width=1)
+        cv.create_text(3 + tw / 2.0, 8.5, text=grp, fill=tag_fg,
+                       font=self.f_ui_xs, anchor="center")
+        cv._gw_key = key
+        cv._gw_w = w
+        cv._gw_h = h
+
     def _bind_card(self, card, key):
-        """一张主题卡：点击、悬停、聚焦、回车/空格、四向键——卡片里的小色块也要能点"""
+        """一张主题卡：点击、悬停、聚焦、回车/空格、四向键——卡片里的小预览也要能点"""
         def walk(w):
             yield w
             for ch in w.winfo_children():
@@ -4145,10 +5096,19 @@ class App:
             self.pick_theme(key)
 
         def hover(on):
+            """悬停只改卡片底（不描边）：描边归选中态所有，两者不能抢同一处像素"""
             on_ = bool(on)
             try:
-                if key != self.theme_key:
-                    card.configure(highlightbackground=STRONG if on_ else LINE)
+                bg = FIELD if on_ else PANEL
+                card.configure(bg=bg)
+                for ch in card.winfo_children():
+                    if isinstance(ch, tk.Frame):
+                        ch.configure(bg=bg)
+                        for gc in ch.winfo_children():
+                            try:
+                                gc.configure(bg=bg)
+                            except Exception:
+                                pass
             except Exception:
                 pass
 
@@ -4175,19 +5135,48 @@ class App:
         self.pick_theme(keys[i])
 
     def _paint_theme_cards(self):
-        """选中只改描边与对勾，厚度恒为 1px——所以选中态不影响几何"""
-        for key, (card, mark) in getattr(self, "theme_cards", {}).items():
+        """S04 ②：选中态 = 卡内 2px 强调描边 + 左上角「当前」徽标 + ✓ 三重编码。
+
+        三重而不是只变色：色弱/高对比主题下 1px 描边与底色的差很小，只靠颜色分不出
+        哪张是当前主题；徽标与对勾是形状编码，任何配色下都看得见。
+
+        描边画在 Canvas 内侧（`create_rectangle` 贴边 1px），不占 Frame 的
+        highlightthickness——所以选中/未选中卡片尺寸完全一致，几何基线不受影响。
+        """
+        for key, tup in getattr(self, "theme_cards", {}).items():
+            card, mark, cv = tup[0], tup[1], tup[2]
             on = (key == self.theme_key)
             try:
-                card.configure(highlightbackground=SEAL if on else LINE,
-                               highlightcolor=SEAL if on else LINE)
                 mark.configure(text="✓" if on else "")
+            except Exception:
+                pass
+            try:
+                cv.delete("gw_sel")
+                w = getattr(cv, "_gw_w", CARD_W)
+                h = getattr(cv, "_gw_h", CARD_H)
+                if on:
+                    r = T.theme_style(key).get("radius", {}).get("lg", 6)
+                    # 2px 强调描边：内缩 1px 画，落在卡片边缘以内
+                    cv.create_rectangle(1, 1, w - 1, h - 1, outline=SEAL, width=2,
+                                        tags=("gw_sel",))
+                    # 左上角「当前」徽标（盖住分组徽标，因为"当前"更要紧）
+                    bw = 2 if T.theme_style(key).get("border", 1) >= 2 else 1
+                    cv.create_rectangle(3, 3, 44, 15, fill=SEAL, outline=SEAL,
+                                        tags=("gw_sel",))
+                    cv.create_text(23.5, 9, text="当前", fill=ON_ACCENT,
+                                   font=self.f_ui_xs, anchor="center",
+                                   tags=("gw_sel",))
+                cv.tag_raise("gw_sel")
             except Exception:
                 pass
 
     def pick_theme(self, key):
         if key == self.theme_key:
             return
+        # S04 ⑤：重建后要「停在刚点的那张卡上」——焦点与可见性都以它为准。
+        # 不更新的话，重建后焦点还留在上一张卡，滚动恢复也会按旧卡算，
+        # 于是点了靠下的主题却停在靠上的位置。
+        self.settings_focus = key
         self.set_theme(key)      # set_theme 会整窗重建，选中态按新的 theme_key 重画
 
     def pick_motion(self, pref):
@@ -4211,7 +5200,11 @@ class App:
         try:
             new_root = P.set_data_root(d, migrate=True)
         except Exception as ex:
-            messagebox.showerror("更改数据目录", "设置失败：%s" % ex, parent=self.root)
+            # R2：这里原先调 messagebox.showerror，但 main.py 从未导入 messagebox，
+            # 真实失败路径会抛 NameError，把「设置失败」变成「程序崩了」。
+            # _notify 是本文件内的轻提示（失败也写日志），不依赖任何未导入的名字。
+            self._notify("数据目录设置失败", "err",
+                         detail="更改数据目录失败：%s" % ex)
             return
         try:
             self.storage_lbl.configure(text=new_root)
@@ -4225,7 +5218,9 @@ class App:
         try:
             report = P.migrate_from_legacy()
         except Exception as ex:
-            messagebox.showerror("迁移历史数据", "迁移失败：%s" % ex, parent=self.root)
+            # R2：同上，messagebox 未导入会 NameError
+            self._notify("历史数据迁移失败", "err",
+                         detail="迁移历史数据失败：%s" % ex)
             return
         copied = sum(1 for _s, _d, st in report if st == "copied")
         skipped = sum(1 for _s, _d, st in report if st == "skip")
@@ -4246,8 +5241,35 @@ class App:
 
     # ---------------------------------------------------------------- 缓存清理（迭代8）
     def _refresh_cache_lbl(self):
-        """迭代18：缓存占用文案已去掉，保留调用点以免清理链路断裂。"""
-        return
+        """O19：在存储区显示「缓存占用 + 最近一次操作耗时」。
+
+        迭代18 曾把这段文案删掉（质检说文字与留白过多），但那是只有一句
+        「缓存占用 12.3 MB」的时代——用户看不出该不该点清理。现在只显示
+        两行紧凑摘要，且带「最近一次排版用了多久」：那是用户真正关心的数，
+        也能让「卡」这个描述第一次有了具体数字。
+        只读，不改任何状态；取不到值就整行不显示，不留半截文案。
+        """
+        lbl = getattr(self, "cache_lbl", None)
+        if lbl is None:
+            return
+        try:
+            nbyte, nfile = P.cache_usage()
+            txt = "缓存与临时文件 %s（%d 个）" % (P._fmt_size(nbyte), nfile)
+        except Exception:
+            txt = ""
+        try:
+            from wengao.infra import gw_perf as _PF
+            rows = _PF.recent(limit=12)
+            for r in rows:                       # recent() 是旧→新，倒着找最近一次排版
+                if r.get("name") == "排版":
+                    txt += "　·　最近一次排版 %.1f 秒" % (r.get("ms", 0) / 1000.0)
+                    break
+        except Exception:
+            pass
+        try:
+            lbl.configure(text=txt)
+        except Exception:
+            pass
 
     def _purge_transient(self, notify=False):
         """清掉预览与非最终版中间产物，只碰 cache/ 与 temp/。
@@ -4274,6 +5296,17 @@ class App:
             if notify:
                 self._notify("清理缓存失败：%s" % ex, "err")
             return {"files": 0, "dirs": 0, "bytes": 0, "errors": [str(ex)]}
+        # O17/O15：磁盘清了，进程内的三处缓存也得跟着放掉，否则下次命中
+        # 一个已被删掉的转换结果路径。转换缓存还要连它自己的 gw-conv- 目录一起删。
+        try:
+            E.clear_conv_cache(remove_dirs=True)
+        except Exception:
+            pass
+        try:
+            from wengao.doc import gw_measure as _ME
+            _ME.clear_cache()
+        except Exception:
+            pass
         self._refresh_cache_lbl()
         freed = P._fmt_size(stat["bytes"])
         self._log("缓存清理：删除 %d 个文件、%d 个目录，释放 %s"
@@ -4390,7 +5423,7 @@ class App:
         # 后 pack 的那颗会把前面的挤成整行宽（Tk 的 side 对齐不给宽度分配）。
         actbox = tk.Frame(acts, bg=PANEL)
         actbox.pack(side="right")
-        mt = self._button(actbox, "更多", None, level="secondary", size="s",
+        mt = self._button(actbox, "更多 ▾", None, level="secondary", size="s",
                           surface=PANEL, width=6)
         mt.pack(side="right")
         mt.bind("<Button-1>", lambda e: self._popup(hdr_menu, mt), add="+")
@@ -4484,6 +5517,59 @@ class App:
             self._paint_done()
         self._refresh_actions()
 
+    def _wiz_style_snapshot(self):
+        """把界面上「样式」页的当前值收集成 wiz.style 的形状（R10）。
+
+        只收 gw_wizard.SCHEMA 认识的键；界面没有的键不传（保留 wiz.style 里的旧值）。
+        取不到/填了非数字的项直接跳过——让 sync_style 用上一次的合法值，
+        错误由 check_style 统一报，避免这里吞掉本该显示的提示。
+        """
+        patch = {}
+        for key, var in getattr(self, "margin_vars", {}).items():
+            try:
+                patch[key] = float(var.get())
+            except (TypeError, ValueError):
+                patch[key] = float("nan")      # 让 check_field 报「要填数字」
+        return patch
+
+    def _sync_wiz_style(self):
+        """R10：界面值 → wiz.style → 守卫。返回 (ok, why)。"""
+        try:
+            patch = self._wiz_style_snapshot()
+        except Exception:
+            return True, ""
+        try:
+            return self.wiz.sync_style(patch)
+        except Exception:
+            return True, ""
+
+    def _on_style_edited(self):
+        """边距等样式改动后的即时反馈（R10）：写回 style、重算守卫、必要时标红。
+
+        输入到一半（比如刚敲了个「1」还没敲完「00」）不该弹提示打断，
+        所以这里只更新状态与颜色，不弹 toast；错误文案交给页脚的校验行。
+        """
+        ok, why = self._sync_wiz_style()
+        # 就地标红：把出错的那个输入框描边换成警示色，其余复原
+        errs = getattr(self.wiz, "errors", {}) or {}
+        for key, box in (getattr(self, "_margin_boxes", {}) or {}).items():
+            try:
+                box.configure(highlightbackground=DANGER if key in errs else LINE)
+            except Exception:
+                pass
+        try:
+            self._refresh_actions()
+        except Exception:
+            pass
+        # CTA 已被 _refresh_actions 按 ok 置灰；这里把原因写到页脚那一行
+        try:
+            lbl = getattr(self, "style_err_lbl", None)
+            if lbl is not None:
+                lbl.configure(text=("" if ok else why), fg=DANGER)
+        except Exception:
+            pass
+        return ok, why
+
     def _refresh_actions(self):
         """一屏一主按钮：文字随页变，位置不动。禁用不靠变淡，靠文案说清缺什么。"""
         k = self.wiz.step
@@ -4491,10 +5577,13 @@ class App:
             text = "下一步"
             ok, why = self.wiz.can_next()
         elif k == 1:
-            # 第二步这一下只是"去预览"，真正排版的动词留给用户按下去的那颗按钮，
-            # 所以文案与第一步统一叫「下一步」，不再写「开始排版」。
-            text = "下一步"
-            ok, why = self.wiz.can_start()
+            # T12（质检报告第6章）：第二步这一下是真正开始排版，动词就该是「开始排版」。
+            # 此前文案写「下一步」，而手册 §0/§1/§6 都写「开始排版」，两边对不上；
+            # 现在以界面为准统一，手册同步改（T23）。
+            text = "开始排版"
+            ok, why = self._sync_wiz_style()
+            if ok:
+                ok, why = self.wiz.can_start()
         elif k == 2:
             text = "导出"
             ok, why = self.wiz.can_export()
@@ -5000,6 +6089,7 @@ class App:
         self.struct_toggle.bind("<Button-1>", lambda e: self._toggle_struct(True))
         self.struct_toggle.bind("<Enter>", lambda e: self.struct_toggle.configure(fg=INK))
         self.struct_toggle.bind("<Leave>", lambda e: self.struct_toggle.configure(fg=FAINT))
+        Tooltip(self.struct_toggle, "收起左栏，给纸面让出宽度", self)
         self.doc_box = tk.Frame(panel, bg=PANEL)
         self.doc_box.pack(fill="x", padx=self.sp("s2"))
         tk.Frame(panel, bg=HAIR, height=1).pack(fill="x", padx=self.sp("s4"),
@@ -5027,6 +6117,7 @@ class App:
         lab.pack(expand=True)
         for w in (rail, lab):
             w.bind("<Button-1>", lambda e: self._toggle_struct(False))
+        Tooltip(rail, "展开「文档与结构」左栏", self)
         self.struct_rail = rail
         self.struct_collapsed = False
 
@@ -5049,7 +6140,7 @@ class App:
                 p3.columnconfigure(0, minsize=self.px(300))
         except Exception:
             pass
-        self._log("左栏已收起。" if want else "左栏已展开。", "dim")
+        self._log("已收起左栏。" if want else "已展开左栏。", "dim")
 
     # ---------------------------------------------------------------- 第四步：完成
     def _build_done(self, page):
@@ -5078,7 +6169,7 @@ class App:
         total = len(getattr(self, "files", []))
         try:
             self.done_sum.configure(
-                text=("这 %d 份已排好，可以直接交稿。" % n) if n else "没有生成任何结果。")
+                text=("已完成 %d 份，可直接交稿。" % n) if n else "未生成结果。")
         except Exception:
             pass
         box = getattr(self, "done_files", None)
@@ -5233,6 +6324,9 @@ class App:
             ind = self.px(T.ZONE["tree_indent"]) * min(lvl, 3)
             wrap = tk.Frame(inner, bg=PANEL, height=self.px(T.ZONE["tree_row"]),
                             cursor="hand2")
+            # O01：把段落序号钉在控件上，校验清单点一条就能精确找到这一行
+            # （按列表下标猜会在「树行被截到 80 条」时错位）
+            wrap._gw_para = int(r.get("i", -1))
             wrap.pack(fill="x", pady=(0, self.px(1)))
             wrap.pack_propagate(False)
             num = tk.Label(wrap, text="%02d" % (r.get("i", 0) + 1),
@@ -5309,6 +6403,104 @@ class App:
         self.verdict_btn = None
 
     # ---------------------------------------------------------------- 校验入口
+    def locate_check_item(self, item, path=None):
+        """O01：从「格式校验清单」的一条结论跳到主界面并定位高亮。
+
+        实现边界（报告第 9.2 节 O01 第 3 条）：
+        - 只动**界面叠层**，绝不改成品 docx：这里不碰文件，只切页 + 滚动 + 闪光；
+        - 定位精度取决于 locator：有段落号就一定能定位到段；字符级高亮
+          由结构行的整行闪烁表达（自绘预览里给不出框选坐标，就不假装给）；
+        - 结构页没这行（该段被判成版头或空段）时退化成一句提示，不空转。
+        """
+        para = (item or {}).get("para")
+        if para is None:
+            para = ((item or {}).get("locator") or {}).get("para_index_source")
+        if para is None:
+            self._notify("这条结论是全文级的，没有具体段落可跳。",
+                         detail=(item or {}).get("title") or "")
+            return False
+
+        # 1) 让「结构」页对着这份稿子：校验清单可能来自另一份文件
+        want = os.path.abspath(path) if path else ""
+        if want:
+            for k, f in enumerate(getattr(self, "files", [])):
+                if os.path.abspath(f.get("path") or "") == want \
+                        or os.path.abspath(f.get("out") or "") == want:
+                    if k != self.wiz.current:
+                        try:
+                            self._switch_doc(k)
+                        except Exception:
+                            pass
+                    break
+
+        # 2) 切到预览/结构页（已经在这页就不重复跳）
+        try:
+            if self.wiz.step != WZ.STEP_PREVIEW and self.wiz.result:
+                self.wiz.step = WZ.STEP_PREVIEW
+                self.show_step(WZ.STEP_PREVIEW)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "struct_collapsed", False):
+                self._toggle_struct(False)
+        except Exception:
+            pass
+        self.root.update_idletasks()
+
+        # 3) 结构行定位 + 闪烁（界面叠层，2 秒后自行复原）
+        row = None
+        for r in getattr(self, "_struct_tree_rows", []) or []:
+            try:
+                if int(getattr(r[0], "_gw_para", -1)) == int(para):
+                    row = r
+                    break
+            except Exception:
+                continue
+        if row is None:
+            # 索引兜底：结构页只画前 80 段且与段落序号一一对应
+            rows = getattr(self, "_struct_cache", []) or []
+            for n, rc in enumerate(rows[:80]):
+                if int(rc.get("i", -1)) == int(para) and n < len(self._struct_tree_rows):
+                    row = self._struct_tree_rows[n]
+                    break
+        if row is None:
+            self._notify("第 %d 段没有出现在结构页（可能是版头或空段），已切到预览。"
+                         % (para + 1))
+            return False
+        self._flash_struct_row(row)
+        return True
+
+    def _flash_struct_row(self, row, times=3, gap=420):
+        """把一行结构条目闪几下：闪的是背景色，不改文字与尺寸。"""
+        widgets = list(row)
+        try:
+            self.struct_scroll.canvas.yview_moveto(
+                max(0.0, (row[0].winfo_y() - 40) / max(1.0, self.struct_inner.winfo_height())))
+        except Exception:
+            pass
+        seq = [(True, HAIR), (False, PANEL)] * times
+
+        def step(n=0):
+            if n >= len(seq):
+                for w in widgets:
+                    try:
+                        w.configure(bg=PANEL)
+                    except Exception:
+                        pass
+                return
+            on = seq[n][0]
+            for w in widgets:
+                try:
+                    w.configure(bg=HAIR if on else PANEL)
+                except Exception:
+                    pass
+            try:
+                self.root.after(gap, lambda: step(n + 1))
+            except Exception:
+                pass
+
+        step()
+
     def _refresh_check_link(self):
         pv = getattr(self, "pv", None)
         if pv is None:
@@ -5425,18 +6617,28 @@ class App:
 
         bar.columnconfigure(1, weight=1)
         self.status_lbl = tk.Label(bar, text="", font=self.f_ui_s, fg=MUTED, bg=PAPER,
-                                   anchor="w", justify="left", padx=0)
+                                   anchor="w", justify="left", padx=0,
+                                   takefocus=1)
         self.status_lbl.grid(row=0, column=1, sticky="nsew")
         # 「1 处需改 →」原来只是个带箭头的灰字/红字：光标变了、点击没反应，
         # 这是最典型的「按钮按不了」。整行挂点击，箭头才名副其实。
         self.status_lbl.bind("<Button-1>", self._status_click)
+        # R13：可点击的裸 Label 也要键盘可达（原来只绑了鼠标，Tab 跳不过去、
+        # 回车没反应）。焦点用下划线标记，零布局影响。
+        self.status_lbl.bind("<Return>", lambda e: self._status_click())
+        self.status_lbl.bind("<space>", lambda e: self._status_click())
+        self._bind_link_focus(self.status_lbl)
         # 中段不再放「文种 · 规则」与版本号：这两样在设置里各有一处真相，
         # 底栏再写一遍就是三处入口。状态行只留一句「缺什么 / 几处要改」。
         self.status_mid = None
         self.status_ver = None
         self.log_btn = tk.Label(bar, text="日志 ▸", font=self.f_ui_xs, fg=MUTED, bg=PAPER,
-                                cursor="hand2", padx=0)
+                                cursor="hand2", padx=0, takefocus=1)
         self.log_btn.grid(row=0, column=3, sticky="ns", padx=(self.sp("s4"), self.sp("s4")))
+        # R13：同上，日志抽屉入口原来只有 cursor=hand2，Tab 到不了、回车也不响。
+        self.log_btn.bind("<Return>", lambda e: self._toggle_log())
+        self.log_btn.bind("<space>", lambda e: self._toggle_log())
+        self._bind_link_focus(self.log_btn)
 
         # 主按钮固定 128 宽、36 高，贴右端：三页位置完全一致，换页时它不搬家
         # 用 place 钉在右端：grid 的列在某些最小宽度组合下会把这一格压成 1px，
@@ -5460,15 +6662,35 @@ class App:
         cta.bind("<Enter>", lambda e: self._cta_hover(True))
         cta.bind("<Leave>", lambda e: self._cta_hover(False))
         self.log_btn.bind("<Button-1>", lambda e: self._toggle_log())
+        self.log_btn.bind("<Button-3>", self._log_menu_popup)
         self.log_btn.bind("<Enter>", lambda e: self.log_btn.configure(fg=INK))
         self.log_btn.bind("<Leave>", lambda e: self.log_btn.configure(fg=MUTED))
 
         self.drawer = tk.Frame(self.root, bg=PANEL)
-        self.log = tk.Text(self.drawer, height=6, bg=PANEL, fg=MUTED, font=self.f_ui_s, bd=0,
+        # T21：「复制 / 清空」走「日志」入口的右键菜单（懒创建，见 _log_menu_popup）。
+        # 不在构造期建菜单、也不在抽屉里加头部行：
+        # - 构造期 `_menu(self.root)` 会给 root 多挂一个 Menu 子节点，
+        #   后面所有 root 子节点的编号整体后移（几何基线 271 控件全漂）；
+        # - 抽屉里加一条 32px 头部行会把抽屉总高从 206 顶到 238。
+        # 报告 L-05 标注「若实现」，右键菜单满足「有入口」且零布局影响。
+        self.log_menu = None
+        # T20：原来 `wrap="none"` 且没有任何滚动条 —— 长路径/异常/URL 直接
+        # 横向溢出被右边界切掉，日志一多也只能看见最后 3–4 行。
+        # 改 `wrap="word"`（中文按汉字折行，超长无空格串 Tk 会在字符边界硬断），
+        # 右侧接一根 ThinBar；高度仍由 `_log_rows()` 管，抽屉不会挤走底栏 CTA。
+        # 不套中间层 Frame：Text 的控件路径保持 `drawer/Text#0` 不变，
+        # 几何基线只会多出「一个滚动条」这一条，不会让兄弟节点编号整体位移。
+        self.log = tk.Text(self.drawer, height=6, bg=PANEL, fg=MUTED,
+                           font=self.f_ui_s, bd=0,
                            highlightthickness=1, highlightbackground=LINE,
                            highlightcolor=LINE, padx=self.sp("s3"), pady=self.sp("s2"),
-                           wrap="none")
-        self.log.pack(fill="both", expand=True)
+                           wrap="word")
+        self.log_bar = UI.ThinBar(self.drawer, command=self.log.yview,
+                                  orient="vertical", pal=self._pal(), px=self.px,
+                                  grow=False, bg=PANEL, height=1)
+        self.log_bar.pack(side="right", fill="y", padx=(0, 2), pady=2)
+        self.log.pack(side="left", fill="both", expand=True)
+        self.log.configure(yscrollcommand=self.log_bar.set)
         self.log.configure(state="disabled")
         self.log.tag_configure("ok", foreground=OK_GREEN)
         self.log.tag_configure("err", foreground=SEAL)
@@ -5519,7 +6741,13 @@ class App:
 
     def _seg_ctl(self, parent, items, on_pick, hover=None, bucket="lg"):
         """分段控件：灰底槽 + 等分格 + 选中白底加粗 + 底部 2px 印泥红细线。
-        「标准」和「版式/红头/输出」两处用同一套，尺寸与反馈完全一致。"""
+        「标准」和「版式/红头/输出」两处用同一套，尺寸与反馈完全一致。
+
+        S13：键盘可达 —— Tab 进入时焦点落在当前选中项（roving focus），
+        Left/Right 在项间移动**并即时切换**，Home/End 到首尾，Space/Return 确认。
+        焦点环画在格子内侧，不撑大外框（外框尺寸由 grid minsize 与 pady 决定，
+        加 highlightthickness 会整行变高）。
+        """
         p = self.px
         slot = tk.Frame(parent, bg=DOCK, highlightthickness=1,
                         highlightbackground=STRONG, highlightcolor=STRONG)
@@ -5527,20 +6755,82 @@ class App:
             slot.columnconfigure(i, weight=1, uniform="seg")
         slot.rowconfigure(0, minsize=p(T.BTN[bucket]))
         cells = {}
+        order = [k for k, _ in items]
+        state = {"cur": order[0] if order else ""}
+
+        def _focus_cell(key):
+            try:
+                cells[key][2].focus_set()
+            except Exception:
+                pass
+
+        def _move(key, step):
+            if not order:
+                return "break"
+            try:
+                i = order.index(key)
+            except ValueError:
+                i = 0
+            nk = order[(i + step) % len(order)]
+            on_pick(nk)                 # 移动即切换：键盘用户不用再按一次确认
+            _focus_cell(nk)
+            return "break"
+
+        def _edge(key):
+            if not order:
+                return "break"
+            on_pick(key)
+            _focus_cell(key)
+            return "break"
+
         for i, (key, label) in enumerate(items):
-            cell = tk.Frame(slot, bg=DOCK)
+            cell = tk.Frame(slot, bg=DOCK, takefocus=1, cursor="hand2")
             cell.grid(row=0, column=i, sticky="nsew", padx=p(2), pady=p(2))
             line = tk.Frame(cell, bg=DOCK, height=p(2))
             line.pack(side="bottom", fill="x")
             lbl = tk.Label(cell, text=label, font=self.f_ui_s, bg=DOCK, fg=MUTED,
                            cursor="hand2")
             lbl.pack(fill="both", expand=True)
-            lbl.bind("<Button-1>", lambda e, k=key: on_pick(k))
+            lbl.bind("<Button-1>", lambda e, k=key: (on_pick(k), state.update(cur=k),
+                                                    _focus_cell(k))[0])
             if hover is not None:
                 lbl.bind("<Enter>", lambda e, k=key: hover(k, True))
                 lbl.bind("<Leave>", lambda e, k=key: hover(k, False))
+            # S13：方向键 / Home / End / Space / Return（绑在 cell 与 label 上，
+            # 两者都可能拿到焦点）
+            for w in (cell, lbl):
+                w.bind("<Left>", lambda e, k=key: _move(k, -1))
+                w.bind("<Right>", lambda e, k=key: _move(k, 1))
+                w.bind("<Home>", lambda e, a=order[0] if order else "": _edge(a))
+                w.bind("<End>", lambda e, a=order[-1] if order else "": _edge(a))
+                w.bind("<space>", lambda e, k=key: (_focus_cell(k), "break")[1])
+                w.bind("<Return>", lambda e, k=key: (_focus_cell(k), "break")[1])
+            cell.bind("<FocusIn>", lambda e, k=key: self._seg_focus(cells, k, True))
+            cell.bind("<FocusOut>", lambda e, k=key: self._seg_focus(cells, k, False))
             cells[key] = (lbl, line, cell)
+        slot._seg_order = order
+        slot._seg_state = state
+        # 供键盘路径与自动化直接调用：左/右/首/尾（窗口在后台时没有真实键盘焦点，
+        # event_generate 不会派发，测试走这条等价入口）
+        slot._seg_move = _move
+        slot._seg_edge = _edge
         return slot, cells
+
+    def _seg_focus(self, cells, key, on):
+        """分段控件的焦点标记：在格子内侧画一圈 FOCUS 色（不改任何尺寸）"""
+        item = cells.get(key)
+        if not item:
+            return
+        cell = item[2]
+        try:
+            cells[key] = (item[0], item[1], cell)
+            if on:
+                cell.configure(highlightthickness=self.px(1),
+                               highlightbackground=FOCUS, highlightcolor=FOCUS)
+            else:
+                cell.configure(highlightthickness=0, highlightbackground=DOCK)
+        except Exception:
+            pass
 
     def _seg_paint(self, cells, key):
         """选中项：白底 + t12 粗字 + 底部红线；其余回灰槽"""
@@ -5565,11 +6855,15 @@ class App:
         if level == "danger":                        # 破坏性操作：透明底 + 强边红字，悬停才填实
             # 默认不填色：一屏里填色块只能有一个（主按钮），危险操作靠颜色与描边区分，
             # 按下前的第二次确认才是真正的防误触。
+            # R12：danger 在玻璃/北欧/原子暗夜三套里为了让字色达标而变亮，
+            # 填实后不能再统一用白字——前景读 on_danger（按填充亮暗取黑/白）。
             return {"bg": bg, "fg": DANGER, "bd": DANGER,
-                    "hover_bg": DANGER, "hover_bd": DANGER, "hover_fg": ON_ACCENT,
+                    "hover_bg": DANGER, "hover_bd": DANGER, "hover_fg": ON_DANGER,
                     "press_bg": DANGER}
         if level == "text":                          # 文字入口：无底无边
-            return {"bg": bg, "fg": SEAL, "bd": bg,
+            # R12：文字按钮的字色不能直接用 accent（填充色），深色空间/玻璃拟态当文字
+            # 用时低于 4.5；accent_text 是为「当文字用」单独调出来的一档。
+            return {"bg": bg, "fg": SEAL_TEXT, "bd": bg,
                     "hover_bg": bg, "hover_bd": bg, "hover_fg": INK,
                     "press_bg": bg}
         # 次操作：透明底 + 1px 强边。边必须对底 ≥3:1，否则按钮在白卡片上等于隐形
@@ -5585,6 +6879,9 @@ class App:
 
         尺寸只影响高度档（24/28/36）与内边距，不靠字号撑高；
         状态只改颜色，不改任何尺寸——所以按钮不会因为悬停、聚焦而跳动。
+        例外：`level="text"` 的文字按钮不参与三档。12pt 中文的行高下限实测 29px，
+        `BTN["xs"]=24` 不可达，故单独用 `T.TEXT_BTN_H["plain"]`（29 设计像素）。
+        三档 size 对它没有区分作用（R13 已记录，别再按 size 传参数以为能变高）。
         """
         bucket = BTN_SIZE_BUCKET.get(size, "sm")
         face = self._btn_face(level, surface, tone, emphasis)
@@ -5595,11 +6892,17 @@ class App:
         fobj = self.tk_ui_xs if xs else (self.tk_ui_sb if bold else self.tk_ui_s)
         pad_y = self._btn_pad("xs", fobj) if level == "text" else self._btn_pad(bucket, fobj)
         pad_x = 1 if level == "text" else self.px(14 if level in ("primary", "danger") else 12)
+        # R11：文字按钮也必须键盘可达。原来 text 级写死 takefocus=0 + highlightthickness=0，
+        # 11 套主题实测「最近记录删除 / 规则链接 / 字体链接 / 设置底部操作 / 二级窗取消」
+        # 这些入口 Tab 全跳不过去。
+        # 焦点标记刻意不用 highlightthickness：那会撑高控件（ring=2 时 29→33），
+        # 连带把整行布局推歪（ui_geometry 实测 528 处位移）。按报告 §B.5.3 给的
+        # 另一种方案——「accent_soft 底色 + 下划线」，两者的行高都不变，零布局影响。
         b = tk.Label(parent, text=text,
                      font=(self.ui_family, size_pt, "bold") if bold else (self.ui_family, size_pt),
                      fg=face["fg"], bg=face["bg"],
                      padx=pad_x, pady=pad_y, cursor="hand2",
-                     takefocus=1 if level != "text" else 0,
+                     takefocus=1,
                      bd=0,
                      highlightthickness=0 if level == "text" else 1,
                      highlightbackground=face["bd"], highlightcolor=face["bd"])
@@ -5607,7 +6910,12 @@ class App:
             b.configure(width=width)
         b._gw = {"level": level, "size": size, "face": face, "cmd": cmd,
                  "enabled": True, "busy": False, "focus": False, "hover": False,
-                 "text": text, "orig": text}
+                 "text": text, "orig": text,
+                 # R11：文字按钮用字体下划线做焦点标记（零布局影响）
+                 "base_font": (self.ui_family, size_pt, "bold") if bold
+                              else (self.ui_family, size_pt),
+                 "under_font": (self.ui_family, size_pt, "bold underline") if bold
+                               else (self.ui_family, size_pt, "underline")}
         b.bind("<Enter>", lambda e: self._btn_paint(b, hover=True))
         b.bind("<Leave>", lambda e: self._btn_paint(b, hover=False))
         b.bind("<ButtonPress-1>", lambda e: self._btn_paint(b, press=True))
@@ -5622,6 +6930,62 @@ class App:
         b.bind("<Map>", lambda e: self._btn_fit(b), add="+")
         return b
 
+    def icon_btn(self, parent, icon, cmd=None, size="m", tip=None, surface=None,
+                 fg=None, style=None, name=None, active_bg=None, box=None):
+        """统一图标按钮（S12）：全界面只在这里建一次。
+
+        图标用 `gw_icons` 的 24 网格路径画在 Canvas 上，**热区固定** 24/28/36，
+        悬停/按下/聚焦只换颜色，不改任何尺寸——几何基线的 11 主题 diff=0
+        靠这一点守住。`style` 缺省跟主题的 `icon_style` 走（高对比自动 fill）。
+        """
+        pal = self._pal()
+        surf = surface or PANEL
+        st = style
+        if st is None:
+            try:
+                st = T.icon_style(CURRENT_THEME)
+            except Exception:
+                st = "line"
+        return ICON.IconButton(
+            parent, icon, command=cmd, pal=pal, px=self.px, size=size,
+            tip=tip, app=self, style=st, bg=surf,
+            fg=fg or pal["text"], active_bg=active_bg or pal["selection"],
+            accessible_name=name or tip, box=box)
+
+    def _bind_link_focus(self, w):
+        """给「可点的裸 Label」补焦点可见性（R13）。
+
+        底栏的状态行与日志入口是历史遗留的裸 Label——它们不在 `_button` 体系里，
+        但同样可点。这里只补两件事：聚焦时加下划线、失焦时去掉，不动任何尺寸，
+        所以底栏几何不会因为这些入口而变化。
+        """
+        try:
+            base = w.cget("font")
+            if isinstance(base, str):
+                base = tuple(base.split())
+        except Exception:
+            return
+
+        def paint(on):
+            try:
+                f = list(base) if base else []
+                if not f:
+                    return
+                if len(f) > 2:
+                    styles = [s for s in str(f[2]).split() if s != "underline"]
+                    if on:
+                        styles.append("underline")
+                    f[2] = " ".join(styles)
+                elif on:
+                    f.append("underline")
+                else:
+                    return
+                w.configure(font=tuple(f))
+            except Exception:
+                pass
+        w.bind("<FocusIn>", lambda e: paint(True), add="+")
+        w.bind("<FocusOut>", lambda e: paint(False), add="+")
+
     def _btn_fit(self, b):
         g = getattr(b, "_gw", None)
         if not g or g.get("fitted"):
@@ -5632,7 +6996,9 @@ class App:
         if h <= 4:
             g["fitted"] = False          # 还没真正布局，等下次 Map
             return
-        target = self.px(T.BTN["xs"] if g["level"] == "text"
+        # R13：文字按钮用独立档（29 设计像素 = 12pt 中文行高下限）。
+        # 不用 BTN["xs"]=24：那个值换算后仍低于字体行高，_btn_fit 永远收敛不到。
+        target = self.px(T.TEXT_BTN_H["plain"] if g["level"] == "text"
                          else T.BTN[BTN_SIZE_BUCKET.get(g["size"], "sm")])
         delta = target - h
         if abs(delta) >= 1:
@@ -5675,9 +7041,19 @@ class App:
         if g["focus"] and g["level"] != "text":
             bd = FOCUS                     # 聚焦环单独一色：与印泥红分开，套主题时不会撞色
         elif g["focus"]:
-            fg = INK
+            # R11：文字按钮的焦点态必须和 hover 看得出区别。
+            # hover 只把字色改成 INK；聚焦改用「accent_soft 底 + accent_text 字 + 下划线」。
+            bg, fg = ACCENT_SOFT, SEAL_TEXT
         if g["busy"]:
             fg = MUTED
+        # 下划线只在文字按钮的聚焦态出现（不改变行高，不动布局）
+        if g["level"] == "text":
+            want = g["under_font"] if (g["focus"] and not g["busy"]) else g["base_font"]
+            try:
+                if str(b.cget("font")) != " ".join(str(x) for x in want):
+                    b.configure(font=want)
+            except Exception:
+                pass
         try:
             # 丝滑悬停：把 bg/fg 拆成 5 段色值过渡（reduce_motion 时直接落定）
             self._tween_widget(b, g, bg, fg, bd)
@@ -5739,7 +7115,8 @@ class App:
         if not g:
             return b
         g["enabled"] = bool(on)
-        b.configure(takefocus=1 if (on and g["level"] != "text") else 0)
+        # R11：文字按钮也可聚焦，禁用时统一退出 Tab 序列
+        b.configure(takefocus=1 if on else 0)
         self._btn_paint(b)
         return b
 
@@ -5845,7 +7222,24 @@ class App:
                 "hair": HAIR, "success": OK_GREEN, "warning": WARN,
                 "danger": DANGER, "seg_on": SEG_ON,
                 "line": LINE, "line_strong": STRONG, "paper": PAPER,
-                "accent_press": PRESS, "focus": FOCUS}
+                "accent_press": PRESS, "focus": FOCUS, "focus_ring": FOCUS_RING,
+                # S11 新增：柔和底与禁用态（提示条 / 斑马行 / 失败提示 / 禁用控件用）
+                "ok_soft": SOFT_OK, "warn_soft": SOFT_WARN, "danger_soft": SOFT_ERR,
+                "info_soft": SOFT_INFO,
+                "disabled_bg": DISABLED_BG, "disabled_fg": DISABLED_FG}
+
+    def _thinbar(self, parent, command=None, orient="vertical", surface=None,
+                 grow=True, height=None, width=None):
+        """自绘滚动条的唯一工厂（T09/T20/T22 复用同一个 ThinBar）。
+
+        `gw_update` 在 infra 层、`ThinBar` 在 ui 层，infra 不能反向 import ui，
+        所以更新弹窗通过这个工厂拿条子（见 `UpdateDialog._note_area`）。
+        surface 传该区域的实际底色，条子不挡时可与背景融为一体。
+        `height`/`width` 传 1 表示「尺寸交给容器」，否则 Canvas 默认 7cm 会把容器顶大。
+        """
+        return UI.ThinBar(parent, command=command, orient=orient, pal=self._pal(),
+                          px=self.px, grow=grow, height=height, width=width,
+                          bg=(surface if surface is not None else PANEL))
 
     def _combo(self, parent, values, width):
         """自绘下拉：ttk 的 Combobox 在深色下是白底，且展开层还是系统白，
@@ -5887,13 +7281,76 @@ class App:
                                 fill=ON_ACCENT, width=w)
             else:
                 box.create_rectangle(1, 1, s - 1, s - 1, fill=bg, outline=FAINT)
-            lbl.configure(fg=INK if on else MUTED)
+            # S13：焦点环画在 16px 方框**内侧**（画在外侧会撑大请求尺寸，
+            # 整行位移——R11 在文字按钮上踩过同一个坑）。
+            if holder._focus and holder._enabled:
+                rw = max(1, self.px(1))
+                box.create_rectangle(1 + rw, 1 + rw, s - 1 - rw, s - 1 - rw,
+                                     outline=FOCUS, width=rw)
+            # 颜色优先级：禁用 > 选中态。禁用时无论选没选都必须退成 disabled_fg，
+            # 否则「已勾上但点不动」的控件看起来仍然可用（S13 验收抓到这一点）。
+            if not holder._enabled:
+                lbl.configure(fg=DISABLED_FG)
+            else:
+                lbl.configure(fg=INK if on else MUTED)
+            # 勾形状 + 文字色双编码，不依赖颜色单一通道
+            try:
+                lbl.configure(font=self.f_ui_s if not on else self.f_ui_sb)
+            except Exception:
+                pass
 
         def toggle(_e=None):
-            var.set(not var.get())
+            if not holder._enabled:
+                return "break"
+            # 注意不能写 `not var.get()`：BooleanVar.get() 返回的是 0/1，
+            # `not 0` 得 True 没问题，但 StringVar 或 "0" 会得到 False 再 set 成 0，
+            # 表现为「点了没反应」。统一按布尔语义转一次。
+            try:
+                cur = bool(var.get())
+            except Exception:
+                cur = False
+            var.set(0 if cur else 1)
+            return "break"
+
+        def on_key(e=None):
+            # S13：Space / Return 切换（与原生 Checkbutton 一致）
+            return toggle(e)
+
+        def on_focus(on):
+            holder._focus = bool(on)
+            paint()
+            return "break"
+
+        def set_enabled(on):
+            holder._enabled = bool(on)
+            try:
+                holder.configure(cursor="hand2" if on else "arrow",
+                                 takefocus=1 if on else 0)
+                for w in (box, lbl):
+                    w.configure(cursor="hand2" if on else "arrow")
+            except Exception:
+                pass
+            paint()
+            return holder._enabled
 
         for w in (holder, box, lbl):
             w.bind("<Button-1>", toggle)
+        # S13：容器自己接 Tab，Space/Return 切换，聚焦时方框内画焦点环
+        holder._focus = False
+        holder._enabled = True
+        holder._set_enabled = set_enabled
+        # 供键盘路径与自动化直接调用（窗口在后台时拿不到真实键盘焦点，
+        # 测试无法用 event_generate 触发，只能走这条等价入口）
+        holder._toggle = toggle
+        holder._set_focus = on_focus
+        try:
+            holder.configure(takefocus=1)
+        except Exception:
+            pass
+        holder.bind("<space>", on_key)
+        holder.bind("<Return>", on_key)
+        holder.bind("<FocusIn>", lambda e: on_focus(True))
+        holder.bind("<FocusOut>", lambda e: on_focus(False))
         try:
             var.trace_add("write", lambda *a: paint())
         except Exception:
@@ -6355,6 +7812,31 @@ class App:
         except Exception:
             pass
 
+    def asksave(self, default="", filetypes=None, title="保存"):
+        """给二级窗用的保存对话框（O10 任务中心导出报告）。
+
+        单独包一层是为了「弹框只在本文件出现一次」：二级窗（`ui/*`）不 import
+        `filedialog`，统一从这里走，标题/默认目录/父窗关系三处口径才一致。
+        """
+        initialdir = ""
+        try:
+            initialdir = self._export_dir_for_result(self._cur_file_path())
+        except Exception:
+            initialdir = ""
+        try:
+            return filedialog.asksaveasfilename(
+                parent=self.root, title=title, defaultextension=".md",
+                initialfile=default or "", initialdir=initialdir or "",
+                filetypes=list(filetypes or [("所有文件", "*.*")]))
+        except Exception:
+            return ""
+
+    def _cur_file_path(self):
+        i = getattr(self, "sel_idx", -1)
+        if isinstance(i, int) and 0 <= i < len(self.files):
+            return self.files[i].get("path") or ""
+        return ""
+
     def _export_dir_for(self, f):
         """导出/报告默认目录：源文件所在目录（迭代17：导出默认跳回源文件目录）。"""
         p = (f.get("path") or "") if f else ""
@@ -6422,8 +7904,8 @@ class App:
 
     def _row_menu(self, idx, event=None):
         f = self.files[idx]
-        m = tk.Menu(self.root, tearoff=0, font=self.f_ui_s, bg=PANEL, fg=INK,
-                    activebackground=HAIR, activeforeground=INK, bd=0)
+        # S02：走统一工厂（同 2993 处，消除 activebackground=HAIR 的局部写法）
+        m = self._menu()
         m.add_command(label="打开源文件", command=lambda: self._safe_open(f["path"]))
         m.add_command(label="打开所在文件夹",
                       command=lambda: self._safe_open(os.path.dirname(f["path"])))
@@ -6439,6 +7921,9 @@ class App:
                                                               f.get("out") or f["path"],
                                                               initialdir=self._export_dir_for(f)))
             m.add_command(label="重新校验", command=lambda: self._check_one(idx))
+        elif f.get("checking"):
+            # O18：正在校验时给一个明确的禁用项，比「菜单里干脆没这项」清楚
+            m.add_command(label="校验中…", state="disabled")
         m.add_separator()
         if self.editors.get("word"):
             m.add_command(label="用 Word 打开源文件",
@@ -6481,49 +7966,175 @@ class App:
             pass
 
     def _check_one(self, idx):
+        """校验一份（O18：挪到后台线程，主线程只更新状态）。
+
+        以前这里是同步调用 `C.check_docx`：100 页稿要读整份 docx，主线程冻住
+        十几秒，Windows 直接标「未响应」，用户以为崩了。现在提交给后台，
+        完成时由 `_poll_check` 在主线程收尾——Tk 控件只在主线程碰。
+        """
         if idx >= len(self.files):
             return
         f = self.files[idx]
         target = f.get("out") or f["path"]
-        try:
-            rep = C.check_docx(target, cfg=self.collect_cfg(), preset_key=self.preset_key,
-                               pdf=C.sibling_pdf(target))
-        except Exception as exc:
-            self._log("校验失败：%s" % exc, "err")
+        key = "check:" + os.path.abspath(target)
+        # 同一份稿子正在校验时，连点第二次直接复用（不排队、不重复读盘）
+        old = self.tasks.get(key)
+        if old is not None and old.running:
+            self._notify("这份正在校验，等一下就好", "dim")
             return
-        f["check"] = rep
+        f["checking"] = True
         self._refresh_rows()
-        self._log("校验 %s：%s" % (os.path.basename(target), rep.verdict),
-                  "ok" if not rep.count(C.ERR) else "err")
-        CheckDialog(self, rep, target)
+        self._log("校验中：%s" % os.path.basename(target))
+        cfg = self.collect_cfg()
+
+        def done(tok):
+            # 工作线程里：只往队列塞，不碰控件
+            self.q.put(("check_one", idx, target, tok))
+
+        self.tasks.submit(
+            key,
+            lambda: C.check_docx(target, cfg=cfg, preset_key=self.preset_key,
+                                 pdf=C.sibling_pdf(target)),
+            stamp_path=target, on_done=done)
+        self._poll_check()
+
+    def _poll_check(self):
+        """主线程收尾：把后台校验结果写回行、刷新状态、必要时弹报告。
+
+        只轮询本函数压进队列的 `check_*` 事件，不碰排版那条队列（`_worker`
+        的 `q` 是同一根，靠事件名区分）。
+        """
+        # 先把队列里非校验事件放回去，别吃掉排版流程的消息
+        keep = []
+        handled = 0
+        while True:
+            try:
+                item = self.q.get_nowait()
+            except queue.Empty:
+                break
+            kind = item[0] if item else ""
+            if kind != "check_one":
+                keep.append(item)
+                continue
+            _, idx, target, tok = item
+            handled += 1
+            if idx < len(self.files):
+                self.files[idx]["checking"] = False
+            if tok.state == RUN.DONE and not tok.stale:
+                if idx < len(self.files):
+                    self.files[idx]["check"] = tok.result
+                self._refresh_rows()
+                rep = tok.result
+                self._log("校验 %s：%s" % (os.path.basename(target),
+                                          getattr(rep, "verdict", "")),
+                          "ok" if not rep.count(C.ERR) else "err")
+                CheckDialog(self, rep, target)
+            elif tok.stale:
+                # 校验期间稿子被改过：结果作废，不写回，也不弹窗
+                self._refresh_rows()
+                self._notify("校验期间这份稿子被改过，结果作废，请重新校验", "dim")
+            elif tok.state == RUN.FAILED:
+                self._refresh_rows()
+                self._log("校验失败：%s" % tok.error, "err")
+            elif tok.state == RUN.CANCELLED:
+                self._refresh_rows()
+        for item in keep:
+            self.q.put(item)
+        if handled:
+            return
+        # 还有任务在跑就继续轮询（120ms，与预览的节奏一致，不抢 CPU）
+        if self.tasks.busy_keys():
+            self.root.after(120, self._poll_check)
 
     def _check_pick(self):
-        """校验手上已有的稿子：选文件 → 逐份核对 → 出清单"""
+        """校验手上已有的稿子：选文件 → 逐份核对 → 出清单
+
+        O18：多文件循环以前在主线程里跑，5 份百页稿能把窗口冻住一两分钟。
+        现在整批塞进一个后台任务，逐份写日志、逐份计数（「校验中 2/5」），
+        完成时只弹一份报告（有不合规的就弹第一份不合规的）。
+        """
         paths = filedialog.askopenfilenames(
             title="选择要校验的 Word 文件",
             filetypes=[("Word 文档", "*.docx *.doc *.docm"), ("所有文件", "*.*")])
         if not paths:
             return
         cfg = self.collect_cfg()
-        reps = []
+        good = []
         for p in paths:
             if os.path.splitext(p)[1].lower() not in (".docx", ".docm"):
                 self._log("校验只支持 .docx（.doc 请先用 Word 另存）：%s"
                           % os.path.basename(p), "err")
                 continue
+            good.append(p)
+        if not good:
+            return
+        key = "check_pick:%d" % len(good)
+        old = self.tasks.get(key)
+        if old is not None and old.running:
+            self._notify("上一批还在校验，等它跑完", "dim")
+            return
+        total = len(good)
+        self._log("开始校验 %d 份" % total)
+
+        def work():
+            reps = []
+            for i, p in enumerate(good, 1):
+                self.q.put(("check_progress", i, total, os.path.basename(p)))
+                try:
+                    rep = C.check_docx(p, cfg=cfg, preset_key=self.preset_key,
+                                       pdf=C.sibling_pdf(p))
+                except Exception as exc:              # 单份坏了不毁整批
+                    self.q.put(("check_bad", p, str(exc)))
+                    continue
+                reps.append((p, rep))
+            return reps
+
+        def done(tok):
+            self.q.put(("check_pick", good, tok))
+
+        self.tasks.submit(key, work, stamp_path=None, on_done=done)
+        self._poll_pick()
+
+    def _poll_pick(self):
+        """批量校验的主线程收尾。与 `_poll_check` 同一套路，事件名不同。"""
+        keep = []
+        got_done = None
+        while True:
             try:
-                rep = C.check_docx(p, cfg=cfg, preset_key=self.preset_key,
-                                   pdf=C.sibling_pdf(p))
-            except Exception as exc:
-                self._log("校验失败 %s：%s" % (os.path.basename(p), exc), "err")
+                item = self.q.get_nowait()
+            except queue.Empty:
+                break
+            kind = item[0] if item else ""
+            if kind == "check_progress":
+                _, i, total, name = item
+                self._log("校验中 %d/%d：%s" % (i, total, name))
                 continue
-            reps.append((p, rep))
+            if kind == "check_bad":
+                _, p, err = item
+                self._log("校验失败 %s：%s" % (os.path.basename(p), err), "err")
+                continue
+            if kind == "check_pick":
+                got_done = item
+                continue
+            keep.append(item)
+        for item in keep:
+            self.q.put(item)
+        if got_done is None:
+            if self.tasks.busy_keys():
+                self.root.after(120, self._poll_pick)
+            return
+        _, paths, tok = got_done
+        if tok.state == RUN.FAILED:
+            self._log("批量校验失败：%s" % tok.error, "err")
+            return
+        reps = tok.result or []
+        if not reps:
+            return
+        for p, rep in reps:
             self._log("校验 %s：%s（通过 %d / 提示 %d / 不合规 %d）"
                       % (os.path.basename(p), rep.verdict, rep.count(C.OK),
                          rep.count(C.WARN), rep.count(C.ERR)),
                       "ok" if not rep.count(C.ERR) else "err")
-        if not reps:
-            return
         bad = [r for r in reps if r[1].count(C.ERR)]
         CheckDialog(self, (bad or reps)[0][1], (bad or reps)[0][0])
 
@@ -6783,6 +8394,7 @@ class App:
                              size="s", surface=PANEL)
             self.btn_color(x, FAINT)
             x.pack(side="right", padx=(self.sp("s1"), 0))
+            Tooltip(x, "从「最近」里移除", self)
 
     def _open_recent(self, path):
         if not os.path.exists(path):
@@ -6860,6 +8472,7 @@ class App:
         close = tk.Label(inner, text="×", font=(self.ui_family, 11), fg=FAINT, bg=bg,
                          cursor="hand2")
         close.pack(side="right", padx=(self.sp("s3"), 0))
+        Tooltip(close, "从列表移除", self)
 
         rep = f.get("check")
         badge = None
@@ -7008,6 +8621,7 @@ class App:
         close = tk.Label(top, text="×", font=(self.ui_family, 11), fg=FAINT, bg=body["bg"],
                          cursor="hand2")
         close.pack(side="right", anchor="n")
+        Tooltip(close, "从列表移除", self)
 
         name = os.path.basename(f["path"])
         lbl = tk.Label(top, text=elide_lines(name, self.tk_song, self.px(196), 2),
@@ -7090,6 +8704,12 @@ class App:
     def collect_cfg(self):
         base = E.PRESETS[self.preset_key]
         cfg = dict(base)
+        # O10：命名模板与标准键一起进 cfg。标准键用 `_` 前缀，引擎不认它，
+        # 只有命名模板的 `{标准}` 会用；模板不合法时不进 cfg（保住老行为）。
+        tpl = (self.name_rule.get() or "").strip()
+        if tpl and NAMING.check(tpl)[0]:
+            cfg["naming"] = {"template": tpl}
+        cfg["_preset_key"] = self.preset_key
         cfg["margins_mm"] = {}
         for k, var in self.margin_vars.items():
             try:
@@ -7153,7 +8773,7 @@ class App:
         # 守卫：一份稿子都没有时，F5 / Ctrl+Enter / 按钮都不该能进来。
         # 之前只把菜单项置灰，键盘照样能把空批次"跑"一遍，然后什么也不发生。
         if not self.files:
-            self._notify("先把稿子加进来")
+            self._notify("请先添加稿件。")
             self._flash_add()
             return
         if not self.running and getattr(self, "wiz", None) is not None:
@@ -7208,12 +8828,6 @@ class App:
         if gt.get("启用"):
             self._log("装订线：距左边缘 %gmm，线粗 %g/8 磅"
                       % (gt.get("距左_mm", 10), gt.get("线粗_八分之一磅", 6)), "dim")
-        # 批次清单：统一放数据目录 jobs，不再落进源文件目录（迭代17）
-        self.journal_path = J.path_for(P.jobs_dir())
-        self._log("批次清单：%s（中断后重开可接着排）" % self.journal_path, "dim")
-        _last = J.summary(self.journal_path)
-        if _last:
-            self._log(_last, "dim")
         # 默认工作区：清掉本批不再使用的旧中间稿，重排不会堆出「(2)」副本；
         # 「指定目录」为用户明确指定的成品目录，不清
         if not custom:
@@ -7224,45 +8838,215 @@ class App:
         self.stop_flag = False
         self.failures = []
         self._cta_state("停止", CHIP_BG)
+        # O09：这一批的清单交给作业领域服务，界面自己不再写 journal。
+        # 成品目录沿用原规则（自选目录 or 数据目录 temp/排版结果），
+        # 所以文件落点与以前一致，变的只是「谁记账」。
+        self.current_job = self._new_job(todo, cfg, custom, to_pdf)
         for i in todo:
             self.files[i].update(status="排队中", color=WARN)
         self._refresh_rows()
         self._refresh_status()
         self._paint_progress(0, len(todo))
         self._log("开始排版：%d 份。" % len(todo), "run")
-        ov_all = {p: dict(v) for p, v in self.overrides.items() if v}
+        if self.current_job is None:
+            # 建清单失败：不能让用户按了「开始排版」什么也没发生，走降级路径
+            ov_all = {p: dict(v) for p, v in self.overrides.items() if v}
+            threading.Thread(target=self._worker_plain,
+                             args=(todo, cfg, custom, to_pdf,
+                                   bool(self.auto_check.get()), ov_all),
+                             daemon=True).start()
+            return
+        self._log("作业 %s（可在「任务中心」查看）" % self.current_job.id, "dim")
         threading.Thread(target=self._worker,
-                         args=(todo, cfg, custom, to_pdf, bool(self.auto_check.get()), ov_all,
-                               self.journal_path),
+                         args=(todo, cfg, custom, to_pdf, bool(self.auto_check.get()),
+                               None, self.current_job),
                          daemon=True).start()
 
-    def _worker(self, todo, cfg, custom_out, to_pdf, auto_check=True, ov_all=None, journal=None):
+    def start_job(self, job, indices=None):
+        """从任务中心续跑一个已有作业（O10 / O14 的界面入口）。
+
+        `indices` 是**作业内**的下标（`JOB` 的 items 顺序），不是界面行号。
+        两者的映射在这一层做：界面行由 `src` 反查，找不到的行就地跳过——
+        用户可能已经从列表里移掉了某个源稿，这时候硬塞进去只会让 `_poll`
+        收到一个不存在的行号。
+
+        返回 True 表示真的起了线程。任何一条前置不满足（正在跑、没文件、
+        下标全空）都返回 False，由调用方提示，不静默。
+        """
+        if getattr(self, "running", False):
+            self._notify("正在排版，等这一批结束再继续。", "warn")
+            return False
+        indices = list(indices or [])
+        if not indices:
+            return False
+        by_src = {}
+        for i, f in enumerate(self.files):
+            by_src[os.path.abspath(f["path"])] = i
+        todo, lost = [], []
+        for k in indices:
+            if k < 0 or k >= len(job.items):
+                continue
+            i = by_src.get(os.path.abspath(job.items[k].src))
+            if i is None:
+                lost.append(job.items[k].name)
+                continue
+            if self.files[i].get("status") in ("处理中", "排队中"):
+                continue
+            self.files[i].update(status="待排", color=MUTED, out="", err="")
+            todo.append(i)
+        if lost:
+            self._log("这 %d 份源稿已不在列表里，跳过：%s"
+                      % (len(lost), "、".join(lost[:3])), "err")
+        if not todo:
+            self._notify("这些项对应的稿件都不在列表里了。", "warn")
+            return False
+        # 配置与输出目录回到这批自己的设置：用户可能已经改了当前界面的标准，
+        # 拿新标准去续跑旧作业会让「同一批」出现两种排法。
+        env = job.to_dict().get("environment") or {}
+        if env.get("out_dir"):
+            self.use_custom_dir.set(True)
+        self.running = True
+        self.stop_flag = False
+        self.failures = []
+        self._cta_state("停止", CHIP_BG)
+        self.current_job = job
+        self._job_index = list(todo)
+        # 作业里的下标 → 界面行号：JobRunner 按作业下标发事件，_worker 靠这张表翻译
+        self._job_of_row = {i: k for i, k in zip(todo, indices)}
+        for i in todo:
+            self.files[i].update(status="排队中", color=WARN)
+        self._refresh_rows()
+        self._refresh_status()
+        self._paint_progress(0, len(todo))
+        self._log("继续作业 %s：%d 项。" % (job.id, len(todo)), "run")
+        cfg = self.collect_cfg()
+        custom = (self.use_custom_dir.get() and self.out_dir) or ""
+        threading.Thread(target=self._worker,
+                         args=(todo, cfg, custom, bool(env.get("to_pdf")),
+                               bool(self.auto_check.get()), None, job),
+                         daemon=True).start()
+        return True
+
+    def _new_job(self, todo, cfg, custom, to_pdf):
+        """建一个作业对象并落盘。失败时返回 None，排版照跑（记账坏了不能拖垮排版）。"""
+        paths = [self.files[i]["path"] for i in todo]
+        out_dir = custom or P.work_dir()
+        ov = {self.files[i]["path"]: dict(self.overrides.get(self.files[i]["path"]) or {})
+              for i in todo if self.overrides.get(self.files[i]["path"])}
+        try:
+            spec = JOB.JobSpec(
+                paths, cfg=cfg, out_dir=custom or "", to_pdf=to_pdf,
+                auto_check=bool(self.auto_check.get()),
+                preset_key=self.preset_key,
+                rule_hash=_rule_hash(),
+                app_version=VERSION, overrides=ov)
+            job = JOB.Job(spec)
+            # 界面索引 → 作业索引 的映射：todo 是界面里的行号，作业里是从 0 开始的连续编号
+            job.save()
+            self._job_index = list(todo)
+            # 默认工作区不在作业里硬编（作业的 out_dir 表示「用户指定的成品目录」），
+            # 这一步只把真实落点补进 items，方便任务中心显示。
+            # O10：名字必须按同一份命名模板算，否则任务中心与磁盘对不上。
+            for it in job.items:
+                it.dst = os.path.join(out_dir, E.out_name(it.src, cfg))
+            job.save()
+            return job
+        except Exception as exc:                       # noqa: BLE001
+            self._log("  作业清单没建起来（%s），本次照常排版" % exc, "dim")
+            return None
+
+    def _worker(self, todo, cfg, custom_out, to_pdf, auto_check=True, ov_all=None,
+                job=None):
+        """跑一批。**只做界面适配**：状态判定、跳过/失败/取消全在 `gw_job.JobRunner`。
+
+        O09：以前这段自己维护「逐文件 try/except + journal.record」，和
+        `ui/gw_job.py`、`gw_journal` 形成三套并行逻辑，对「取消」的理解还不一致
+        （这里只等文件边界，那边传 `should_stop`）。现在统一交给领域层，
+        这里只把事件翻译成队列消息，界面行为一个都没变。
+        """
+        fonts = E.installed_fonts()
+
+        def on_event(kind, payload):
+            # 作业索引 → 界面行号：todo 只是「这一批要跑的行」，作业里是 0..n-1 连续编号
+            j = payload.get("i")
+            idx = getattr(self, "_job_index", None) or []
+            i = idx[j] if isinstance(j, int) and 0 <= j < len(idx) else j
+            if kind == "item_start":
+                if i is not None and i < len(self.files):
+                    self.q.put(("status", i, "处理中", WARN))
+                    self.q.put(("log", "处理：%s"
+                                % os.path.basename(self.files[i]["path"]), "run"))
+            elif kind == "log":
+                self.q.put(("log", "  " + payload.get("msg", ""), "dim"))
+            elif kind == "item_done":
+                if i is not None and i < len(self.files):
+                    self.q.put(("done", i, "已完成", OK_GREEN, payload.get("dst", ""), ""))
+                    self.q.put(("log", "  完成：%s"
+                                % os.path.basename(payload.get("dst") or ""), "ok"))
+            elif kind == "item_fail":
+                if i is not None and i < len(self.files):
+                    self.q.put(("done", i, "失败", SEAL, "", payload.get("msg", "")))
+                    self.q.put(("fail", i, payload.get("code", "UNKNOWN"),
+                                payload.get("msg", ""), payload.get("hint", "")))
+                    self.q.put(("log", "  失败：%s" % payload.get("msg", ""), "err"))
+            elif kind == "item_cancel":
+                if i is not None and i < len(self.files):
+                    self.q.put(("status", i, "已取消", FAINT))
+            elif kind == "missing":
+                if i is not None and i < len(self.files):
+                    self.q.put(("status", i, "源文件不在", SEAL))
+            elif kind == "checked":
+                if i is not None and i < len(self.files):
+                    rep = payload.get("report")
+                    if rep is not None:
+                        self.q.put(("check", i, rep))
+            elif kind == "progress":
+                self.q.put(("progress", payload.get("done", 0),
+                            payload.get("total", 0)))
+
+        def do_check(dst, cfg=None, preset_key="gb9704", pdf=None, log=None):
+            return C.check_docx(dst, cfg=cfg, preset_key=preset_key or self.preset_key,
+                                pdf=pdf or C.sibling_pdf(dst),
+                                log=log or (lambda m: None))
+
+        runner = JOB.JobRunner(job, check=do_check, on_event=on_event,
+                               should_stop=lambda: self.stop_flag,
+                               log=lambda m: self.q.put(("log", m, "dim")),
+                               fonts=fonts)
+        try:
+            summary = runner.run(only=todo)
+        except Exception as exc:                       # noqa: BLE001
+            self.q.put(("log", "  批次异常：%s" % exc, "err"))
+            summary = {"done": 0, "total": len(todo)}
+        self.q.put(("finish", summary.get("done", 0), len(todo)))
+
+    def _worker_plain(self, todo, cfg, custom_out, to_pdf, auto_check=True, ov_all=None):
+        """记账坏了时的降级路径：照旧逐文件跑，不写清单。
+
+        O09 的前提是「作业清单能建起来」。万一数据目录只读、磁盘满，
+        建清单那一步就会失败——这时候不能整个批次不跑（用户按了「开始排版」
+        就得排出来），所以留这条最朴素的路径，只在日志里说一句。
+        """
         fonts = E.installed_fonts()
         ov_all = ov_all or {}
         done = 0
         for pos, i in enumerate(todo):
-            if self.stop_flag:                 # 取消检查点：停在文件边界，不留半份产物
-                if journal:
-                    J.record(journal, self.files[i]["path"], "cancelled")
+            if self.stop_flag:
                 self.q.put(("status", i, "已取消", FAINT))
                 continue
             path = self.files[i]["path"]
             self.q.put(("status", i, "处理中", WARN))
             self.q.put(("log", "处理：%s" % os.path.basename(path), "run"))
-            if journal:
-                J.record(journal, path, "start")
             try:
-                # 迭代17：中间稿落数据目录 temp/排版结果，不写进源文件目录
                 out_dir = custom_out or P.work_dir()
                 ov = ov_all.get(path)
                 if ov:
                     self.q.put(("log", "  结构改判 %d 处按人工判法排" % len(ov), "dim"))
                 dst, _pdf = E.process_file(
                     path, out_dir, cfg, fonts, to_pdf,
-                    lambda m: self.q.put(("log", m.strip(), "dim")), overrides=ov)
+                    lambda m: self.q.put(("log", m.strip(), "dim")), overrides=ov,
+                    should_stop=lambda: self.stop_flag)
                 self.q.put(("done", i, "已完成", OK_GREEN, dst, ""))
-                if journal:
-                    J.record(journal, path, "done", dst=dst)
                 done += 1
                 self.q.put(("log", "  完成：" + os.path.basename(dst), "ok"))
                 if auto_check:
@@ -7273,15 +9057,13 @@ class App:
                         self.q.put(("check", i, rep))
                     except Exception as exc:
                         self.q.put(("log", "  校验失败：%s" % exc, "dim"))
+            except E.Cancelled:
+                self.q.put(("status", i, "已取消", FAINT))
             except E.EngineError as exc:
-                if journal:
-                    J.record(journal, path, "fail", note=exc.message)
                 self.q.put(("done", i, "失败", SEAL, "", str(exc)))
                 self.q.put(("fail", i, exc.code, exc.message, exc.hint))
                 self.q.put(("log", "  失败：%s" % exc.message, "err"))
             except Exception as exc:
-                if journal:
-                    J.record(journal, path, "fail", note=str(exc))
                 self.q.put(("done", i, "失败", SEAL, "", str(exc)))
                 self.q.put(("fail", i, "UNKNOWN", str(exc), ""))
                 self.q.put(("log", "  失败：%s" % exc, "err"))
@@ -7492,10 +9274,72 @@ class App:
         self.log.configure(state="normal")
         self.log.insert("end", stamp, "ts")
         self.log.insert("end", line + "\n", tag or ())
+        self._log_trim()
         self.log.see("end")
         self.log.configure(state="disabled")
         # 状态栏不跟日志跑：它只显示「当前结论 + 一个入口」，由 _refresh_status 单点产出
         self._refresh_status()
+
+    # T21：界面日志的条数上限。批量排版几百个文件时原来是无限增长，
+    # 越跑越慢；这里做环形裁剪，删的是头部，插入永远不会被阻塞。
+    LOG_MAX_LINES = 1000
+
+    def _log_trim(self):
+        """超过 `LOG_MAX_LINES` 就从头删掉多出来的整行（T21）。
+
+        注意只裁「界面里的 Text」——`data/logs` 里的落盘日志由 gw_log 自己轮转，
+        两件事互不影响。
+        """
+        try:
+            total = int(self.log.index("end-1c").split(".")[0])
+        except Exception:
+            return
+        over = total - self.LOG_MAX_LINES
+        if over > 0:
+            try:
+                self.log.delete("1.0", "%d.0" % (over + 1))
+            except Exception:
+                pass
+
+    def _log_copy(self):
+        """复制界面日志到剪贴板（T21 的次要入口；不影响落盘日志）。"""
+        try:
+            body = self.log.get("1.0", "end-1c")
+        except Exception:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(body)
+            self._notify("日志已复制到剪贴板。", "ok")
+        except Exception as ex:
+            self._notify("复制失败：%s" % ex, "warn")
+
+    def _log_menu_popup(self, event):
+        """「日志」入口的右键菜单：复制 / 清空界面日志（T21，懒创建）。"""
+        if self.log_menu is None:
+            self.log_menu = self._menu(self.root)
+            self.log_menu.add_command(label="复制界面日志", command=self._log_copy)
+            self.log_menu.add_separator()
+            self.log_menu.add_command(label="清空界面日志", command=self._log_clear_ui)
+        try:
+            self.log_menu.tk_popup(event.x_root, event.y_root)
+        except Exception:
+            pass
+        finally:
+            try:
+                self.log_menu.grab_release()
+            except Exception:
+                pass
+
+    def _log_clear_ui(self):
+        """清空**界面**日志（T21）。`data/logs` 下的日志文件与诊断包不动。"""
+        try:
+            self.log.configure(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.configure(state="disabled")
+        except Exception:
+            return
+        self._log("界面日志已清空（磁盘日志文件未受影响）。", "dim")
 
     def _toggle_log(self):
         """日志抽屉：状态栏之上展开一条，160ms 高度过渡；减少动效时直接到位"""
@@ -7596,6 +9440,19 @@ class App:
                 if k in self.margin_vars:
                     self.margin_vars[k].set(str(v))
             self.to_pdf.set(bool(s.get("pdf", False)))
+            # O10：命名模板。读进来先过一遍合法性：settings.json 可能被手改坏，
+            # 不合法就退回默认值（而不是让排版全程静默用默认名字）。
+            _nr = str(s.get("name_rule") or "").strip()
+            self.name_rule.set(_nr if (_nr and NAMING.check(_nr)[0]) else NAMING.DEFAULT)
+            # O19：慢操作日志。设置里开了就真的打开 gw_perf 的写盘开关——
+            # 只改界面变量不生效的话，用户开了开关却拿不到 perf.jsonl，会以为坏了。
+            _pl = bool(s.get("perf_log", False))
+            self.perf_log.set(_pl)
+            try:
+                from wengao.infra import gw_perf as _PF
+                _PF.enable(_pl)
+            except Exception:
+                pass
             self.open_after.set(bool(s.get("open_after", False)))
             self.add_pagenum.set(bool(s.get("pagenum", True)))
             self.del_blank.set(bool(s.get("del_blank", True)))
@@ -7774,7 +9631,8 @@ class App:
         self.save_settings()
         self._rebuild()
         try:
-            self.root.after(60, self._tint_titlebar)
+            # S07：主题一换，主窗和所有已开的二级窗标题栏一起刷，不留「深内容浅标题」
+            self.root.after(60, self._tint_all_titlebars)
         except Exception:
             pass
         self._log("已切换为%s" % theme_name(key), "dim")
@@ -7804,6 +9662,10 @@ class App:
         settings_open = bool(set_win is not None
                              and (set_win.winfo_exists() if hasattr(set_win, "winfo_exists")
                                   else False))
+        # S04 ⑤：设置页的滚动位置必须在销毁之前抓——销毁后 Canvas 就没了。
+        # 存在 self 上跨重建存活，`open_settings` 重开时再贴回去。
+        self._settings_scroll_saved = (self._snapshot_settings_scroll().get("theme", 0.0)
+                                       if settings_open else None)
         self.settings_win = None
         for w in list(self.root.winfo_children()):
             try:
@@ -7939,6 +9801,10 @@ class App:
             "indent": self.indent_var.get(),
             "margins": {k: v.get() for k, v in self.margin_vars.items()},
             "pdf": self.to_pdf.get(),
+            # O10：命名模板落进设置。默认值也写，免得用户改回默认后文件里还留着旧模板
+            "name_rule": (self.name_rule.get() or NAMING.DEFAULT).strip(),
+            # O19：慢操作日志开关。默认关；打开后只记 >1 秒的操作，单文件 512KB 封顶
+            "perf_log": bool(self.perf_log.get()),
             "open_after": self.open_after.get(),
             "pagenum": self.add_pagenum.get(),
             "del_blank": self.del_blank.get(),
@@ -7967,6 +9833,15 @@ class App:
             "overrides": self._ov_to_save(),
             "geom": self._geom_to_save(),
         }
+        # S05 ①：`win_sizes` 由 `_save_win_sizes` 单独维护。这里整体重写设置文件，
+        # 若不带上这一段，用户拉大过设置窗、随后又改了任意设置，尺寸记忆就没了。
+        try:
+            sizes = getattr(self, "_win_sizes", None) or {}
+            if sizes:
+                s["win_sizes"] = dict((str(k), [int(v[0]), int(v[1])])
+                                      for k, v in sizes.items())
+        except Exception:
+            pass
         try:
             os.makedirs(_settings_dir(), exist_ok=True)
             with open(_settings_file(), "w", encoding="utf-8") as f:
@@ -8038,7 +9913,8 @@ class RulesDialog(tk.Toplevel):
         tk.Toplevel.__init__(self, app.root)
         self.app = app
         self._is_rules = True
-        app._sheet_init(self, "排版规则", 820, 620, resizable=True, remember="rules")
+        app._sheet_init(self, "排版规则", 820, 620, resizable=True, remember="rules",
+                        exact=True, minsize=(660, 480))
         self.search_var = tk.StringVar()
         self._rows = []
         self._build()
@@ -8110,6 +9986,9 @@ class RulesDialog(tk.Toplevel):
             self.search_var.trace_add("write", lambda *a: self._refresh())
         except Exception:
             pass
+        # S06：规则表是宽表，最大化后能一次看全 11 列。统一 helper 做三件事：
+        # 解 transient 恢复系统三颗按钮、头部补图标按钮、双击头部/F11 切换。
+        self.app._sheet_toolwin(self, head, f11=True, tip_zoom="最大化规则表")
 
         # 表头
         headrow = tk.Frame(self, bg=PAPER)
@@ -8710,12 +10589,22 @@ class FontDialog(tk.Toplevel):
                                  anchor="w", justify="left", wraplength=px(600))
         self.progress.pack(fill="x", padx=sp("s5"), pady=(px(2), 0))
 
-        self.log = tk.Text(self, height=2, bg=PANEL, fg=MUTED, font=self.app.f_ui_xs, bd=0,
+        # T22：原来 height=2 且没有滚动条，装多款字体时只能看见最后两行，
+        # 前面的进度被挤走也回看不了。改为 4 行 + 纵向 ThinBar，长路径自动折行。
+        self.log_shell = tk.Frame(self, bg=PANEL)
+        self.log = tk.Text(self.log_shell, height=4, bg=PANEL, fg=MUTED,
+                           font=self.app.f_ui_xs, bd=0,
                            highlightthickness=1, highlightbackground=LINE, wrap="word",
                            padx=px(8), pady=px(6))
-        self.log.pack(fill="x", padx=sp("s5"), pady=(px(8), px(2)))
+        self.log_bar = UI.ThinBar(self.log_shell, command=self.log.yview,
+                                  orient="vertical", pal=self.app._pal(),
+                                  px=self.app.px, grow=False, bg=PANEL, height=1)
+        self.log_bar.pack(side="right", fill="y", padx=(0, 2), pady=2)
+        self.log.pack(side="left", fill="both", expand=True)
+        self.log.configure(yscrollcommand=self.log_bar.set)
+        self.log_shell.pack(fill="x", padx=sp("s5"), pady=(px(8), px(2)))
         self.log.configure(state="disabled")
-        self.log.pack_forget()          # 没有动作发生时不占位：一条空框比没有更吵
+        self.log_shell.pack_forget()    # 没有动作发生时不占位：一条空框比没有更吵
 
         # 页脚只留三样：选文件（次） / 关闭（文字） / 在线安装（主）。
         # 原来的「更多 ▾」里三项低频命令并进「选字体文件」的同一条路径（多选即整夹）
@@ -8732,9 +10621,12 @@ class FontDialog(tk.Toplevel):
         self._more = None
 
     def _show(self, text, color):
-        if not self.log.winfo_ismapped():
-            self.log.pack(fill="x", padx=self.app.sp("s5"),
-                          pady=(self.app.px(8), self.app.px(2)))
+        # T22：显隐的对象是外壳（Text + 滚动条一起进出），单独 pack Text 会把条子落下。
+        # 判断「有没有 pack 过」用 winfo_manager() 而不是 winfo_ismapped()：
+        # 后者在父窗还没映射时恒为 0，会让这里每次都重复 pack（顺序被打乱）。
+        if not self.log_shell.winfo_manager():
+            self.log_shell.pack(fill="x", padx=self.app.sp("s5"),
+                                pady=(self.app.px(8), self.app.px(2)))
         self.log.configure(state="normal")
         self.log.insert("end", text + "\n")
         self.log.see("end")
@@ -9072,7 +10964,8 @@ class CheckDialog(tk.Toplevel):
         self.app, self.rep, self.path = app, rep, path
         # 有问题时默认只看问题；没问题就全看
         self.filter = "problem" if (rep.count(C.ERR) or rep.count(C.WARN)) else "all"
-        app._sheet_init(self, "格式校验", 760, 700, resizable=True, remember="check")
+        app._sheet_init(self, "格式校验", 760, 700, resizable=True, remember="check",
+                        exact=True, minsize=(640, 480))
         self._build()
         self._fill()
         app._sheet_done(self)
@@ -9083,6 +10976,9 @@ class CheckDialog(tk.Toplevel):
         rep = self.rep
         head = tk.Frame(self, bg=PAPER)
         head.pack(fill="x", padx=sp("s5"), pady=(sp("s4"), 0))
+        # S06：校验清单动辄几十上百条，最大化后能少滚几屏。头部右侧补统一
+        # 图标按钮，同时解 transient 恢复系统三颗按钮；双击头部/F11 同效。
+        self.app._sheet_toolwin(self, head, f11=True, tip_zoom="最大化校验清单")
         # 文件名是次级信息（12px 灰），不许用宋体大字抢走「结论」的层级
         tk.Label(head, text=os.path.basename(self.path), font=app.f_ui_xs, fg=MUTED,
                  bg=PAPER, anchor="w").pack(fill="x")
@@ -9112,9 +11008,23 @@ class CheckDialog(tk.Toplevel):
         bar = tk.Frame(self, bg=PAPER)
         bar.pack(fill="x", padx=sp("s5"), pady=(px(9), px(8)))
         self._chips = {}
-        # 只有两个是真的可点筛选；其余四项是读数，做成一行小字，不再摆四颗假按钮
-        for key, label, n in (("problem", "只看问题", rep.count(C.ERR) + rep.count(C.WARN)),
-                              ("all", "全部", len(rep.items))):
+        # O04：筛到「级别」与「规则组」两维，不再只有「问题/全部」。
+        # 「可修」这一档把「按预期能自动改几条」直接摆出来，用户先看得到收益。
+        self._n_fixable = 0
+        try:
+            from wengao.check import gw_fix as _F
+            self._n_fixable = len({r["para"] for r in _F.plan(rep)["rows"]})
+        except Exception:
+            self._n_fixable = 0
+        chips = [("problem", "只看问题", rep.count(C.ERR) + rep.count(C.WARN)),
+                 ("all", "全部", len(rep.items))]
+        for lv, label in ((C.ERR, "不合规"), (C.WARN, "提示")):
+            n = rep.count(lv)
+            if n:
+                chips.append((lv, label, n))
+        if self._n_fixable:
+            chips.append(("fixable", "可修", self._n_fixable))
+        for key, label, n in chips:
             chip = tk.Label(bar, text="%s %d" % (label, n), font=app.f_ui_xs, fg=MUTED,
                             bg=PANEL, padx=px(9), pady=px(3), cursor="hand2",
                             highlightthickness=1, highlightbackground=LINE)
@@ -9135,6 +11045,35 @@ class CheckDialog(tk.Toplevel):
             tk.Label(stat, text="%s %d" % (label, n), font=app.f_ui_xs, fg=color,
                      bg=PAPER).pack(side="left")
 
+        # O03：规则口径就摆在结论下面一行。以前用户无法判断「这次报的跟我上次
+        # 报的为什么不一样」，现在至少能看到规则指纹与判据表版本。
+        rc = {}
+        try:
+            rc = rep.read_rule_context() or {}
+        except Exception:
+            rc = {}
+        if rc:
+            bits = []
+            bits.append("规则%s·`%s`" % ("（自定义）" if rc.get("rule_custom") else "",
+                                        (rc.get("rule_hash") or "—")[:6]))
+            bits.append("判据表 v%s·`%s`" % (rc.get("judge_table_version") or "—",
+                                            (rc.get("judge_table_hash") or "—")[:6]))
+            if rc.get("disabled_rules"):
+                bits.append("已关 %d 条" % len(rc["disabled_rules"]))
+            info = tk.Label(head, text="　".join(bits), font=app.f_ui_xs, fg=FAINT,
+                            bg=PAPER, anchor="w", cursor="hand2")
+            info.pack(fill="x", pady=(px(3), 0))
+            full = ("规则文件：%s（%s）\n规则指纹：%s\n判据表：v%s  %s\n%s"
+                    % (rc.get("rule_file") or "—",
+                       "自定义" if rc.get("rule_custom") else "出厂",
+                       rc.get("rule_hash") or "—",
+                       rc.get("judge_table_version") or "—",
+                       rc.get("judge_table_hash") or "—",
+                       ("已关闭的判据：" + "、".join(rc["disabled_rules"]))
+                       if rc.get("disabled_rules") else "全部判据均启用"))
+            Tooltip(info, full, self)
+            self._rule_info = info
+
         shell = tk.Frame(self, bg=LINE)
         shell.pack(fill="both", expand=True, padx=sp("s5"))
         self.scroll = Scroll(shell, PANEL)
@@ -9144,10 +11083,15 @@ class CheckDialog(tk.Toplevel):
         # 五个出口压成三条：导出留一颗，复制/打开进「更多」，关闭是文字
         self._more = self.app._menu(self)
         self._more.add_command(label="复制报告", command=self._copy)
+        self._more.add_command(label="导出 JSON 报告", command=self._export_json)
         self._more.add_command(label="打开这份文件", command=self._open)
+        if self._n_fixable:
+            self._more.add_separator()
+            self._more.add_command(label="按建议修改全部可修项…",
+                                   command=lambda: self._apply_fix([]))
         foot = self.app._sheet_foot(self, shell, ok_text="重新校验", on_ok=self._recheck,
                                    cancel_text="关闭",
-                                   actions=[("导出报告", self._export)])
+                                   actions=[("导出校验报告", self._export)])
         more = self.app._button(foot, "更多 ▾", None, level="secondary", size="s",
                                 surface=PAPER)
         more.pack(side="left", pady=px(4))
@@ -9202,6 +11146,13 @@ class CheckDialog(tk.Toplevel):
             return True
         if self.filter == "problem":
             return it["level"] in (C.ERR, C.WARN)
+        if self.filter == "fixable":
+            try:
+                from wengao.check import gw_fix as _F
+                return bool(_F.fixer_of(it)) and (it.get("locator") or {}).get(
+                    "para_index_source") is not None and it["level"] in (C.ERR, C.WARN)
+            except Exception:
+                return False
         return it["level"] == self.filter
 
     def _fill(self):
@@ -9241,40 +11192,247 @@ class CheckDialog(tk.Toplevel):
         return title, detail, fix
 
     def _item(self, it):
+        """一张结论卡：可点（定位到段）、可复制建议、可修的直接摆出「应用」。
+
+        O01：点击整卡 → App.locate_check_item → 预览/结构页定位高亮。
+        O04：「复制建议」每条都有；「应用」只在白名单判据上出现。
+        """
         app, px = self.app, self.app.px
         sp = app.sp
         color_name, label = self.LEVEL_STYLE.get(it["level"], ("FAINT", "—"))
         color = globals()[color_name]
         title, detail, fix = self._human(it)
-        row = tk.Frame(self.scroll.inner, bg=PANEL)
+        row = tk.Frame(self.scroll.inner, bg=PANEL, cursor="hand2")
         row.pack(fill="x", padx=sp("s4"), pady=(px(4), 0))
         tk.Frame(row, bg=color, width=px(3)).pack(side="left", fill="y")
-        body = tk.Frame(row, bg=PANEL)
+        body = tk.Frame(row, bg=PANEL, cursor="hand2")
         body.pack(side="left", fill="x", expand=True, padx=(px(9), 0), pady=px(5))
 
-        top = tk.Frame(body, bg=PANEL)
+        top = tk.Frame(body, bg=PANEL, cursor="hand2")
         top.pack(fill="x")
-        tk.Label(top, text=label, font=app.f_ui_xs, fg=color, bg=PANEL).pack(side="left")
-        tk.Label(top, text=title, font=app.f_ui_b, fg=INK, bg=PANEL,
-                 anchor="w").pack(side="left", padx=(px(8), 0))
+        tk.Label(top, text=label, font=app.f_ui_xs, fg=color, bg=PANEL,
+                 cursor="hand2").pack(side="left")
+        # 规则 ID：有了它，用户报问题时能说清是「哪条判据」判的（O03）
+        rid = it.get("id") or ""
+        if rid:
+            tk.Label(top, text=rid, font=app.f_ui_xs, fg=FAINT, bg=PANEL,
+                     cursor="hand2").pack(side="left", padx=(px(6), 0))
+        tk.Label(top, text=title, font=app.f_ui_b, fg=INK, bg=PANEL, anchor="w",
+                 cursor="hand2").pack(side="left", padx=(px(8), 0))
+        loc = it.get("locator") or {}
         if it.get("para") is not None:
-            tk.Label(top, text="第 %d 段" % (it["para"] + 1), font=app.f_ui_xs, fg=FAINT,
-                     bg=PANEL).pack(side="right")
+            pos = "第 %d 段" % (it["para"] + 1)
+            a, b = loc.get("char_start"), loc.get("char_end")
+            if a is not None and b is not None:
+                pos += "第 %d–%d 字" % (a + 1, b)
+            tk.Label(top, text=pos, font=app.f_ui_xs, fg=FAINT, bg=PANEL,
+                     cursor="hand2").pack(side="right")
         if detail:
             tk.Label(body, text=detail, font=app.f_ui_s, fg=MUTED, bg=PANEL, anchor="w",
-                     justify="left", wraplength=px(590)).pack(fill="x", pady=(px(2), 0))
+                     justify="left", wraplength=px(560),
+                     cursor="hand2").pack(fill="x", pady=(px(2), 0))
         if it.get("snippet"):
             tk.Label(body, text="“%s”" % it["snippet"], font=app.f_kai_s, fg=FAINT,
-                     bg=PANEL, anchor="w", justify="left",
-                     wraplength=px(600)).pack(fill="x", pady=(px(1), 0))
+                     bg=PANEL, anchor="w", justify="left", wraplength=px(580),
+                     cursor="hand2").pack(fill="x", pady=(px(1), 0))
         if fix:
             tk.Label(body, text="→ " + fix, font=app.f_ui_xs, fg=FAINT, bg=PANEL,
-                     anchor="w", justify="left", wraplength=px(580)).pack(fill="x",
-                                                                         pady=(px(1), 0))
+                     anchor="w", justify="left", wraplength=px(560),
+                     cursor="hand2").pack(fill="x", pady=(px(1), 0))
+
+        # 每条的出口：复制建议永远有；「应用」只在白名单且坐标精确时出现
+        acts = tk.Frame(body, bg=PANEL)
+        acts.pack(fill="x", pady=(px(3), 0))
+        cp = tk.Label(acts, text="复制建议", font=app.f_ui_xs, fg=SEAL, bg=PANEL,
+                      cursor="hand2")
+        cp.pack(side="left")
+        cp.bind("<Button-1>", lambda e, i=it: self._copy_item(i))
+
+        can_fix = False
+        try:
+            from wengao.check import gw_fix as _F
+            can_fix = bool(_F.fixer_of(it)) and loc.get("para_index_source") is not None \
+                and it["level"] in (C.ERR, C.WARN)
+        except Exception:
+            can_fix = False
+        if can_fix:
+            ap = tk.Label(acts, text="应用建议", font=app.f_ui_xs, fg=OK_GREEN, bg=PANEL,
+                          cursor="hand2")
+            ap.pack(side="left", padx=(px(12), 0))
+            ap.bind("<Button-1>", lambda e, i=it: self._apply_fix([i]))
+            Tooltip(ap, "只改这一条的字符，写前自动备份，可一步撤销", self)
+        elif it["level"] in (C.ERR, C.WARN):
+            tk.Label(acts, text="需人工判断，不自动改", font=app.f_ui_xs, fg=FAINT,
+                     bg=PANEL).pack(side="left", padx=(px(12), 0))
+
+        # 整卡点击定位：绑到行与正文所有子件（标签自己吃点击，绑 row 不够）
+        for w in [row, body, top] + list(body.winfo_children()) + list(top.winfo_children()):
+            try:
+                w.bind("<Button-1>", lambda e, i=it: self._locate(i))
+            except Exception:
+                pass
+        # 上面统一绑定会把「复制/应用」也覆盖掉，这里补回来（顺序即优先级）
+        cp.bind("<Button-1>", lambda e, i=it: self._copy_item(i))
+        if can_fix:
+            for w in acts.winfo_children()[1:2]:
+                w.bind("<Button-1>", lambda e, i=it: self._apply_fix([i]))
+
+    # ---------------------------------------------------------------- O01 定位
+    def _locate(self, it):
+        """点一条结论 → 让主界面切到能看见它的地方并高亮。
+
+        定位精度按可用信息分三档：
+          1. 有字符区间 → 预览页定位到段并高亮该段；
+          2. 只有段落号 → 结构页定位到段、闪烁两秒；
+          3. 连段落都没有（如「全文」类结论）→ 非阻塞提示，不假装能跳。
+        """
+        if it.get("para") is None:
+            self.app._notify("这条结论是全文级的，没有具体段落可跳。",
+                             detail=(it.get("title") or ""))
+            return
+        try:
+            self.app.locate_check_item(it, path=self.path)
+        except Exception as exc:
+            self.app._notify("定位失败：%s" % exc)
+
+    def _copy_item(self, it):
+        try:
+            from wengao.check import gw_fix as _F
+            body = _F.item_advice(it)
+        except Exception:
+            body = "%s：%s" % (it.get("id") or "", it.get("title") or "")
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(body)
+            self.app._log("已复制这条建议（%s）。" % (it.get("id") or ""), "ok")
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- O04 修复
+    def _apply_fix(self, items):
+        """差异预览 → 用户确认 → 写入（备份）→ 撤销入口。
+
+        预览时算出的 plan 要**原样**交给写盘那一步：中间用户可能用 Word 改了稿子，
+        apply 会拿这份 plan 里的指纹比对，发现变了就拒绝，不会盖掉手改内容。
+        """
+        try:
+            from wengao.check import gw_fix as _F
+        except Exception as exc:
+            self.app._notify("修复模块不可用：%s" % exc)
+            return
+        p = _F.plan(self.rep, self.path)
+        if not p["rows"]:
+            self.app._notify("这几处没有可自动改的内容，请按建议手工改。")
+            return
+        if items:
+            want = {(i.get("locator") or {}).get("para_index_source") for i in items}
+            p["rows"] = [r for r in p["rows"] if r["para"] in want]
+            p["paras"] = {k: v for k, v in p["paras"].items() if k in want}
+        if not p["rows"]:
+            self.app._notify("这几处没有可自动改的内容，请按建议手工改。")
+            return
+        if not p["paras"]:
+            self.app._notify("没有定位到的段落，无法自动修改。")
+            return
+        FixPreviewDialog(self.app, p["rows"],
+                         on_ok=lambda: self._do_apply(p))
+
+    def _do_apply(self, p):
+        try:
+            from wengao.check import gw_fix as _F
+        except Exception:
+            return
+        res = _F.apply(self.rep, self.path, plan_obj=p)
+        if not res.get("ok"):
+            self.app._notify("没改成：%s" % (res.get("error") or "未知原因"))
+            return
+        self.app._log("已按建议修改 %d 段%s。"
+                      % (res["changed"],
+                         "（备份 %s）" % os.path.basename(res["backup"])
+                         if res.get("backup") else ""), "ok")
+        self._after_fix(res)
+
+    def _after_fix(self, res):
+        """修完立刻重算一遍，并把「撤销」摆到眼前——改错了要能一步回去。"""
+        try:
+            self.rep = C.check_docx(self.path, cfg=self.app.collect_cfg(),
+                                    preset_key=self.app.preset_key,
+                                    pdf=C.sibling_pdf(self.path))
+        except Exception as exc:
+            self.app._notify("改完了，但重新校验失败：%s" % exc)
+        for ch in self.winfo_children():
+            ch.destroy()
+        self._build()
+        self._fill()
+        if res.get("backup"):
+            self._show_undo(res["backup"])
+
+    def _show_undo(self, backup):
+        """底部一条可撤销提示：10 秒后自己消失，但撤销按钮一直在「更多」里。"""
+        self._undo_backup = backup
+        try:
+            self._more.delete("撤销上次修改")
+        except Exception:
+            pass
+        try:
+            self._more.add_command(label="撤销上次修改", command=self._undo)
+        except Exception:
+            pass
+        bar = tk.Frame(self, bg=PANEL, highlightbackground=LINE, highlightthickness=1)
+        bar.pack(side="bottom", fill="x", padx=self.app.sp("s5"),
+                 pady=(0, self.app.px(6)))
+        tk.Label(bar, text="已改 %s，可撤销。" % os.path.basename(backup),
+                 font=self.app.f_ui_xs, fg=MUTED, bg=PANEL).pack(
+            side="left", padx=self.app.px(9), pady=self.app.px(6))
+        u = tk.Label(bar, text="撤销", font=self.app.f_ui_xs, fg=SEAL, bg=PANEL,
+                     cursor="hand2")
+        u.pack(side="right", padx=self.app.px(9))
+        u.bind("<Button-1>", lambda e: self._undo())
+
+    def _undo(self):
+        bak = getattr(self, "_undo_backup", "")
+        if not bak:
+            self.app._notify("这次打开还没有可撤销的修改。")
+            return
+        try:
+            from wengao.check import gw_fix as _F
+        except Exception:
+            return
+        ok, why = _F.undo(self.path, bak)
+        if not ok:
+            self.app._notify(why)
+            return
+        self.app._log("已撤销修改，文件恢复原样。", "ok")
+        self._undo_backup = ""
+        try:
+            self.rep = C.check_docx(self.path, cfg=self.app.collect_cfg(),
+                                    preset_key=self.app.preset_key,
+                                    pdf=C.sibling_pdf(self.path))
+        except Exception:
+            pass
+        for ch in self.winfo_children():
+            ch.destroy()
+        self._build()
+        self._fill()
 
     def _export(self):
         self.app._export_report(self.rep, self.path)
         self.destroy()
+
+    def _export_json(self):
+        """O02：JSON 出口与 Markdown 并列，不再是「只能导 Markdown」。"""
+        base = os.path.splitext(os.path.basename(self.path))[0] + "_校验报告.json"
+        target = filedialog.asksaveasfilename(
+            title="导出校验报告（JSON）", defaultextension=".json", initialfile=base,
+            initialdir=self.app._export_dir_for_result(self.path),
+            filetypes=[("JSON", "*.json"), ("所有文件", "*.*")])
+        if not target:
+            return
+        got = C.write_report(self.rep, target, "json")
+        if got:
+            self.app._log("JSON 报告已导出：%s" % os.path.basename(got), "ok")
+        else:
+            self.app._log("JSON 报告写不进去：%s" % target, "err")
 
     def _copy(self):
         try:
@@ -9288,65 +11446,268 @@ class CheckDialog(tk.Toplevel):
         self.app._safe_open(self.path)
 
 
+class FixPreviewDialog(tk.Toplevel):
+    """O04：应用前的差异预览。只让用户看「哪一段、原来怎样、改成怎样」。"""
+
+    def __init__(self, app, rows, on_ok):
+        tk.Toplevel.__init__(self, app.root)
+        self.app, self.rows, self.on_ok = app, rows, on_ok
+        app._sheet_init(self, "按建议修改（预览）", 760, 620, resizable=True,
+                        exact=True, minsize=(620, 460))
+        px, sp = app.px, app.sp
+        head = tk.Frame(self, bg=PAPER)
+        head.pack(fill="x", padx=sp("s5"), pady=(sp("s4"), 0))
+        app._sheet_toolwin(self, head, f11=False)
+        tk.Label(head, text="即将修改 %d 处" % len(rows), font=app.f_ui_b, fg=INK,
+                 bg=PAPER, anchor="w").pack(fill="x")
+        tk.Label(head, text="只改标点、空格这类有唯一答案的字符；写前自动备份，可一步撤销。",
+                 font=app.f_ui_xs, fg=MUTED, bg=PAPER, anchor="w").pack(
+            fill="x", pady=(px(3), 0))
+        shell = tk.Frame(self, bg=LINE)
+        shell.pack(fill="both", expand=True, padx=sp("s5"), pady=(sp("s3"), 0))
+        sc = Scroll(shell, PANEL)
+        sc.pack(fill="both", expand=True, padx=1, pady=1)
+        for r in rows:
+            box = tk.Frame(sc.inner, bg=PANEL)
+            box.pack(fill="x", padx=sp("s4"), pady=(px(5), 0))
+            tk.Label(box, text="第 %d 段 · %s" % (r["para"] + 1, r["title"]),
+                     font=app.f_ui_xs, fg=MUTED, bg=PANEL, anchor="w").pack(fill="x")
+            tk.Label(box, text="原：" + (r["before"] or ""), font=app.f_kai_s, fg=FAINT,
+                     bg=PANEL, anchor="w", justify="left", wraplength=px(600)).pack(
+                fill="x", pady=(px(1), 0))
+            tk.Label(box, text="改：" + (r["after"] or ""), font=app.f_kai_s, fg=OK_GREEN,
+                     bg=PANEL, anchor="w", justify="left", wraplength=px(600)).pack(
+                fill="x", pady=(px(1), 0))
+        foot = app._sheet_foot(self, shell, ok_text="确认修改", on_ok=self._ok,
+                               cancel_text="取消")
+        self._foot = foot
+        app._sheet_done(self)
+
+    def _ok(self):
+        fn = self.on_ok
+        self.destroy()
+        if fn:
+            fn()
+
+
+CLI_HELP = """\
+文稿台 · 无界面批处理
+
+用法：
+  文稿台 --cli <文件或目录>... [选项]
+
+参数：
+  --cli <路径>...      要排版的 docx/doc/rtf/wps。给目录时**递归**收集，
+                       自动跳过 ~$ 临时文件、已排版成品（*_排版.docx）与输出目录。
+  -o, --outdir <目录>  成品输出目录。默认写到各自源文件旁边。
+                       多个源分发到同一目录时重名自动加 (2)，绝不覆盖。
+  --preset <名>        排版标准，默认 gb9704。
+  --rules <文件>       指定规则文件（默认用数据目录里的 rules.json）。
+  --header <名或序号>  用哪个红头。
+  --no-header          不出红头。
+  --pdf                同时导出 PDF。
+  --report <文件>      把结果另存一份 JSON（结构见下）。
+  --manifest <文件>    把这一批的作业清单另存一份（jobs/<id>/manifest.json 的副本）。
+  --resume <job_id>    续跑指定作业：done 且源稿与成品指纹都没变才跳过。
+  --quiet              不输出人读进度（--report 的 JSON 仍然会写）。
+  --help               显示本帮助。
+  --version            显示版本号。
+
+退出码：
+  0  全部成功
+  1  有文件处理失败
+  2  参数或环境错误（找不到规则文件、没有输入、目录不可写等）
+
+输出（stdout）是给人看的摘要；要机读请用 --report，JSON 结构：
+  {"schema":"gw_cli_v1","tool_version":"…","files":[{...}],"summary":{...}}
+"""
+
+
+def _clean_log(msg):
+    """命令行输出：去掉界面专用的缩进与标记，保留可读性。"""
+    return nice_log(str(msg)).rstrip()
+
+
+def expand_inputs(paths, out_dir=""):
+    """把「文件 / 目录 / 通配符已展开的路径」统一成待处理文件列表。
+
+    O11：原来 `os.path.exists()` 放行目录后直接当文件传给 `process_file`，
+    结果报「文件打不开」。目录必须自己展开，并且**跳过三类东西**：
+    - `~$` 开头的 Office 锁定文件（0 字节，排它一定失败）；
+    - `*_排版.docx` 这类已经排过的成品（重跑会一层层叠上去）；
+    - 输出目录本身（否则第二次运行会把上次的成品再排一遍）。
+
+    返回 (files, skipped)；skipped 是 [(path, 原因)]，给人看也写进 JSON。
+    """
+    files, skipped = [], []
+    seen = set()
+    out_abs = os.path.abspath(out_dir) if out_dir else ""
+
+    def take(p, why_skip_dir=False):
+        ap = os.path.abspath(p)
+        if ap in seen:
+            return
+        name = os.path.basename(ap)
+        if name.startswith("~$"):
+            skipped.append((p, "Office 临时锁定文件"))
+            return
+        if name.startswith(".") or name.endswith(".gwpart") or ".gwpart-" in name:
+            skipped.append((p, "本程序的临时文件"))
+            return
+        stem = os.path.splitext(name)[0]
+        if stem.endswith("_排版"):
+            skipped.append((p, "已是排版成品"))
+            return
+        if not name.lower().endswith(E.WORD_EXTS):
+            skipped.append((p, "不支持的格式"))
+            return
+        seen.add(ap)
+        files.append(ap)
+
+    for p in paths or []:
+        p = str(p).strip().strip('"')
+        if not p:
+            continue
+        if os.path.isdir(p):
+            base = os.path.abspath(p)
+            for cur, dirs, names in os.walk(base):
+                # 输出目录整棵跳过（含递归进去的子目录）
+                if out_abs and os.path.abspath(cur) == out_abs:
+                    dirs[:] = []
+                    continue
+                dirs[:] = [x for x in sorted(dirs)
+                           if not x.startswith(".") and os.path.join(cur, x) != out_abs]
+                for name in sorted(names):
+                    take(os.path.join(cur, name))
+        elif os.path.isfile(p):
+            take(p)
+        else:
+            skipped.append((p, "路径不存在"))
+    return files, skipped
+
+
 def run_cli(argv):
-    """无界面模式：--cli 文件.docx [--pdf] [-o 目录] [--preset gb9704] [--header 名称|--no-header]"""
-    import tempfile
-    log_path = os.path.join(P.logs_dir(), "gongwen_cli.log")
-    try:
-        logf = open(log_path, "w", encoding="utf-8")
-    except Exception:
-        logf = None
+    """无界面批处理入口（O11）。
 
-    def log(msg):
-        line = nice_log(str(msg))
-        if logf:
-            logf.write(line + "\n")
-            logf.flush()
-        try:
-            print(line, flush=True)
-        except Exception:
-            pass
-
-    preset = "gb9704"
-    to_pdf = "--pdf" in argv
-    _ok, _msg = R.load()
-    if not _ok:
-        log("规则文件有问题，已按出厂规则运行：%s" % _msg)
-    elif R.state().get("custom"):
-        log("已载入自定义规则：%s" % R.RULES_FILE)
+    与 `--check` 共用同一套输出约定：人读摘要走 stdout，机读走 `--report`，
+    退出码三档（0 全成 / 1 有失败 / 2 参数或环境错）。不创建任何 Tk 窗口——
+    `main()` 在任何窗口建立之前就分派到这里。
+    """
     out_dir = ""
+    report_path = ""
+    manifest_path = ""
+    resume_id = ""
+    preset = "gb9704"
     header_name = None
-    files = []
+    to_pdf = "--pdf" in argv
+    quiet = "--quiet" in argv
+
+    if "--help" in argv or "-h" in argv:
+        print(CLI_HELP)
+        return 0
+    if "--version" in argv:
+        print("%s %s" % (APP_TITLE, VERSION))
+        return 0
+
+    # 先扫参数（两遍：第一遍只找 --outdir 与 --report，因为进度输出格式取决于它）
+    args = list(argv)
     i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--rules" and i + 1 < len(argv):
-            ok, msg = R.load(argv[i + 1])
-            log("规则：%s（%s）" % (argv[i + 1], msg))
+    raw_inputs = []
+    while i < len(args):
+        a = args[i]
+        if a in ("-o", "--outdir") and i + 1 < len(args):
+            out_dir = args[i + 1]
             i += 2
             continue
-        if a == "--preset" and i + 1 < len(argv):
-            preset = argv[i + 1]
+        if a == "--report" and i + 1 < len(args):
+            report_path = args[i + 1]
             i += 2
             continue
-        if a == "--header" and i + 1 < len(argv):
-            header_name = argv[i + 1]
+        if a == "--manifest" and i + 1 < len(args):
+            manifest_path = args[i + 1]
+            i += 2
+            continue
+        if a == "--resume" and i + 1 < len(args):
+            resume_id = args[i + 1]
+            i += 2
+            continue
+        if a == "--preset" and i + 1 < len(args):
+            preset = args[i + 1]
+            i += 2
+            continue
+        if a == "--rules" and i + 1 < len(args):
+            i += 2
+            continue
+        if a == "--header" and i + 1 < len(args):
+            header_name = args[i + 1]
             i += 2
             continue
         if a == "--no-header":
             header_name = ""
             i += 1
             continue
-        if a in ("-o", "--outdir") and i + 1 < len(argv):
-            out_dir = argv[i + 1]
-            i += 2
+        if a in ("--pdf", "--quiet", "--cli"):
+            i += 1
             continue
-        if not a.startswith("--") and os.path.exists(a):
-            files.append(a)
+        if not a.startswith("--"):
+            raw_inputs.append(a)
         i += 1
+
+    log_path = os.path.join(P.logs_dir(), "gongwen_cli.log")
+    logf = None
+    try:
+        logf = open(log_path, "w", encoding="utf-8")
+    except Exception:
+        logf = None
+
+    def log(msg, always=False):
+        line = _clean_log(msg)
+        if logf is not None:
+            try:
+                logf.write(line + "\n")
+                logf.flush()
+            except Exception:
+                pass
+        if quiet and not always:
+            return
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
+
+    if out_dir:
+        # 统一成绝对路径：Windows 的 %TEMP% 常带 8.3 短名（HSPCAD~1），
+        # 原样回显到日志里用户根本对不上自己给的路径。
+        # 注意顺序：GetLongPathName 要求路径**已存在**，所以先建目录再展开。
+        out_dir = os.path.abspath(os.path.expandvars(os.path.expanduser(out_dir)))
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError as exc:
+            print("输出目录建不起来：%s（%s）" % (out_dir, exc))
+            return 2
+        out_dir = _long_path(out_dir)
+
+    files, skipped = expand_inputs(raw_inputs, out_dir)
+    if not files:
+        print("没有可处理的文件。")
+        for p, why in skipped[:8]:
+            print("  跳过 %s（%s）" % (p, why))
+        if not raw_inputs:
+            print(CLI_HELP)
+        if logf:
+            logf.close()
+        return 2
+
+    _ok, _msg = R.load()
+    if not _ok:
+        log("规则文件有问题，已按出厂规则运行：%s" % _msg)
+    elif R.state().get("custom"):
+        log("已载入自定义规则：%s" % R.RULES_FILE)
     if preset not in E.PRESETS:
+        log("没有名为「%s」的标准，改用 gb9704" % preset)
         preset = "gb9704"
-    log("文件 %d 个，标准 %s，输出目录 %s" % (len(files), preset, out_dir or "同原目录"))
+    log("文件 %d 个（跳过 %d 个），标准 %s，输出 %s"
+        % (len(files), len(skipped), preset, out_dir or "同原目录"))
 
     cfg = dict(E.PRESETS[preset])
     cfg["header"] = {"enabled": False}
@@ -9374,48 +11735,160 @@ def run_cli(argv):
             log("版头：%s（%s）" % (pick.get("name", ""), pick.get("org", "")))
         else:
             log("没有找到名为「%s」的红头，按无版头处理。可用：%s"
-                % (header_name, "、".join("%d %s" % (n + 1, h.get("name")) for n, h in enumerate(hdrs))))
+                % (header_name, "、".join("%d %s" % (n + 1, h.get("name"))
+                                         for n, h in enumerate(hdrs))))
 
     fonts = E.installed_fonts()
+    rows = []
+    t_all = time.monotonic()
+
+    # O11：--resume 走作业模型，用指纹判定哪些能跳过
+    resume_plan = {}
+    job = None
+    if resume_id:
+        job = JOB.load(resume_id)
+        if job is None:
+            log("找不到作业 %s，按普通批处理处理" % resume_id)
+        else:
+            for k, (idx, action, why) in enumerate(JOB.resume_plan(job)):
+                resume_plan[os.path.abspath(job.items[idx].src)] = (action, why)
+            log("续跑作业 %s：%d 项里 %d 项可跳过"
+                % (resume_id, job.total(),
+                   sum(1 for a, _w in resume_plan.values() if a == "skip")))
+
     fails = 0
     for f in files:
         target = out_dir or os.path.dirname(os.path.abspath(f))
+        row = {"src": f, "name": os.path.basename(f), "dst": "", "status": "done",
+               "seconds": 0.0, "error": "", "code": ""}
+        action, why = resume_plan.get(os.path.abspath(f), ("run", ""))
+        if action == "skip":
+            old = [it for it in job.items if os.path.abspath(it.src) == os.path.abspath(f)]
+            row.update(status="skipped", dst=(old[0].dst if old else ""), error=why)
+            rows.append(row)
+            log("SKIP %s（%s）" % (row["name"], why))
+            continue
+        t0 = time.monotonic()
         try:
-            dst, _ = E.process_file(f, target, cfg, fonts, to_pdf, log)
+            dst, pdf = E.process_file(f, target, cfg, fonts, to_pdf,
+                                      lambda m, _f=f: log("  " + str(m).strip()))
+            row.update(dst=dst, seconds=round(time.monotonic() - t0, 2))
+            if pdf:
+                row["pdf"] = pdf
+            rows.append(row)
             log("OK " + dst)
-        except Exception as exc:
-            log("FAIL %s %s" % (f, exc))
+        except E.EngineError as exc:
+            row.update(status="fail", code=exc.code,
+                       error=exc.message, seconds=round(time.monotonic() - t0, 2))
+            rows.append(row)
+            log("FAIL [%s] %s  %s" % (exc.code, row["name"], exc.message))
+            if exc.hint:
+                log("     %s" % exc.hint)
             fails += 1
-    if not files:
-        log("没有可处理的文件")
-        fails = 1
-        log("结束：成功 0，失败 1")  # R2-03：无文件时成功数不得为负（原 len(files)-fails = -1）
-        if logf:
+        except Exception as exc:                       # noqa: BLE001
+            row.update(status="fail", code="UNKNOWN", error=str(exc),
+                       seconds=round(time.monotonic() - t0, 2))
+            rows.append(row)
+            log("FAIL %s  %s" % (row["name"], exc))
+            fails += 1
+
+    total_s = round(time.monotonic() - t_all, 2)
+    summary = {"total": len(files), "done": sum(1 for r in rows if r["status"] == "done"),
+               "fail": fails,
+               "skipped": sum(1 for r in rows if r["status"] == "skipped"),
+               "seconds": total_s}
+    log("结束：成功 %d，失败 %d%s，共 %.1f 秒"
+        % (summary["done"], fails,
+           ("，跳过 %d" % summary["skipped"]) if summary["skipped"] else "", total_s),
+        always=True)
+
+    # ---- 机读出口
+    payload = {"schema": "gw_cli_v1", "tool_version": VERSION,
+               "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+               "preset_key": preset, "out_dir": out_dir,
+               "rule_hash": _rule_hash(),
+               "job_id": (job.id if job is not None else ""),
+               "files": rows, "skipped": [{"path": p, "why": w} for p, w in skipped],
+               "summary": summary}
+    if report_path:
+        report_path = os.path.abspath(report_path)
+        try:
+            d = os.path.dirname(report_path)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            with open(report_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=1)
+            log("报告：%s" % report_path)
+        except OSError as exc:
+            print("报告写不进去：%s（%s）" % (report_path, exc))
+            if logf:
+                logf.close()
+            return 2
+    if manifest_path:
+        manifest_path = os.path.abspath(manifest_path)
+        try:
+            d = os.path.dirname(manifest_path)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=1)
+            log("清单：%s" % manifest_path)
+        except OSError as exc:
+            print("清单写不进去：%s（%s）" % (manifest_path, exc))
+            if logf:
+                logf.close()
+            return 2
+    if logf is not None:
+        try:
             logf.close()
-        return 1
-    log("结束：成功 %d，失败 %d" % (len(files) - fails, fails))
-    if logf:
-        logf.close()
+        except Exception:
+            pass
     return 1 if fails else 0
 
 
 def run_check(argv):
-    """无界面校验：--check 文件.docx [--preset gb9704] [-o 报告.md] [--quiet]"""
+    """无界面校验：`--check 文件... [--preset gb9704] [-o 报告] [--format json|md]
+                   [--report-dir 目录] [--quiet]`
+
+    O02：补齐机读出口与退出码语义——
+      - `--format json` 时 stdout **只有**一段合法 JSON（汇总），提示与进度走 stderr，
+        管道里 `| python -m json.tool` 不会被规则加载提示污染；
+      - `--report-dir` 把每份报告落到指定目录，多文件时另出一份汇总；
+      - 退出码：0 全部无 ERR / 1 存在 ERR / 2 参数或读写错误（以前「没文件」返回 1，
+        和「有不合规」混在一起，CI 分不清是配置错了还是稿件真有问题）。
+    """
     preset = "gb9704"
-    out_md = None
+    out_path = None
+    report_dir = None
+    fmt = "md"
     files = []
     quiet = "--quiet" in argv
+    # 参数先扫一遍拿到 fmt，再决定提示走 stdout 还是 stderr：
+    # 否则「已载入自定义规则」这句会混进 JSON 里，管道直接解析失败。
+    for j, b in enumerate(argv):
+        if b == "--format" and j + 1 < len(argv):
+            fmt = (argv[j + 1] or "").strip().lower()
+        elif b == "--json":
+            fmt = "json"
+
+    def note(msg):
+        """进度与提示：JSON 模式下走 stderr，stdout 留给那一段 JSON。"""
+        if fmt == "json":
+            sys.stderr.write(str(msg) + "\n")
+        else:
+            print(msg)
+
     _ok, _msg = R.load()
     if not _ok:
-        print("规则文件有问题，已按出厂规则运行：%s" % _msg)
+        note("规则文件有问题，已按出厂规则运行：%s" % _msg)
     elif R.state().get("custom"):
-        print("已载入自定义规则：%s" % R.RULES_FILE)
+        note("已载入自定义规则：%s" % R.RULES_FILE)
     i = 0
     while i < len(argv):
         a = argv[i]
         if a == "--rules" and i + 1 < len(argv):
             ok, msg = R.load(argv[i + 1])
-            print("规则：%s（%s）" % (argv[i + 1], msg))
+            note("规则：%s（%s）" % (argv[i + 1], msg))
             i += 2
             continue
         if a == "--preset" and i + 1 < len(argv):
@@ -9423,36 +11896,97 @@ def run_check(argv):
             i += 2
             continue
         if a in ("-o", "--out") and i + 1 < len(argv):
-            out_md = argv[i + 1]
+            out_path = argv[i + 1]
             i += 2
+            continue
+        if a == "--format" and i + 1 < len(argv):
+            fmt = (argv[i + 1] or "").strip().lower()
+            i += 2
+            continue
+        if a == "--report-dir" and i + 1 < len(argv):
+            report_dir = argv[i + 1]
+            i += 2
+            continue
+        if a == "--json":
+            fmt = "json"           # 老参数，等价于 --format json
+            i += 1
             continue
         if not a.startswith("--") and os.path.exists(a):
             files.append(a)
         i += 1
+    if fmt not in ("md", "json"):
+        sys.stderr.write("--format 只认 md 或 json，收到：%s\n" % fmt)
+        return 2
     if preset not in E.PRESETS:
         preset = "gb9704"
     if not files:
-        print("没有可校验的文件")
-        return 1
-    fails = 0
+        sys.stderr.write("没有可校验的文件\n")
+        return 2
+
+    reps, bad = [], 0
     for f in files:
         try:
-            rep, md, md_path = C.report_for(
-                f, out_md if len(files) == 1 else None, preset_key=preset)
+            rep = C.check_docx(f, preset_key=preset, pdf=C.sibling_pdf(f))
         except Exception as exc:
-            print("FAIL %s %s" % (f, exc))
-            fails += 1
+            sys.stderr.write("FAIL %s %s\n" % (f, exc))
+            bad += 1
             continue
-        if not quiet:
-            print(md)
-        else:
-            print("%s  %s" % (os.path.basename(f), rep.verdict))
-        if md_path:
-            print("报告：%s" % md_path)
+        reps.append(rep)
         if rep.count(C.ERR):
-            fails += 1
-    print("结束：%d 份，%d 份有问题" % (len(files), fails))
-    return 1 if fails else 0
+            bad += 1
+        if not quiet and fmt == "md":
+            print(rep.to_markdown())
+        else:
+            note("%s  %s" % (os.path.basename(f), rep.verdict))
+    if not reps:
+        sys.stderr.write("全部文件都读不了\n")
+        return 2
+
+    # 落盘：单文件按 -o 命名；多文件进 --report-dir（或各自原目录）
+    try:
+        if len(reps) == 1:
+            target = out_path or _report_name(reps[0].path, report_dir, fmt)
+            if target:
+                got = C.write_report(reps[0], target, fmt)
+                note("报告：%s" % (got or "写不进去：" + target))
+                if not got:
+                    return 2
+        else:
+            for rep in reps:
+                target = _report_name(rep.path, report_dir, fmt, multi=True) \
+                    if report_dir else None
+                if target:
+                    note("报告：%s" % (C.write_report(rep, target, fmt) or target))
+    except Exception as exc:
+        sys.stderr.write("报告写不进去：%s\n" % exc)
+        return 2
+
+    if fmt == "json":
+        # 多文件给一份汇总，单文件就是那份报告本身——两种都能被 json.tool 读
+        payload = (reps[0].to_dict() if len(reps) == 1 else {
+            "schema": C.Report.SCHEMA,
+            "tool_version": reps[0].tool_version,
+            "generated_at": reps[0].generated_at,
+            "preset_key": preset,
+            "summary": {"files": len(reps), "files_with_err": bad},
+            "reports": [r.to_dict() for r in reps],
+        })
+        print(json.dumps(payload, ensure_ascii=False, indent=1))
+    else:
+        print("结束：%d 份，%d 份有问题" % (len(reps), bad))
+    return 1 if bad else 0
+
+
+def _report_name(src, report_dir, fmt, multi=False):
+    """报告落盘路径：优先 --report-dir，其次源文件原目录。"""
+    ext = ".json" if fmt == "json" else ".md"
+    base = os.path.splitext(os.path.basename(src))[0] + "_校验报告" + ext
+    d = report_dir or os.path.dirname(os.path.abspath(src))
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return None
+    return os.path.join(d, base)
 
 
 def _install_crash_handler():
@@ -9542,7 +12076,27 @@ def main():
         except Exception as exc:
             print("几何模块没带上：%s" % exc)
             sys.exit(2)
-        sys.exit(GUI_GEO.run(sys.modules[__name__], sys.argv[1:]))
+        try:
+            sys.exit(GUI_GEO.run(sys.modules[__name__], sys.argv[1:]))
+        except SystemExit:
+            raise
+        except BaseException as exc:      # noqa: BLE001
+            # R14：几何检查是自检命令，任何意外都应「打印原因 + 退出码 2」，
+            # 不能冒出 Tk 的「Unhandled exception in script」模态框把进程堵住
+            # （无人值守的回归会一直等那个框）。
+            import traceback
+            print("几何检查失败：%s: %s" % (type(exc).__name__, exc))
+            traceback.print_exc()
+            sys.exit(2)
+
+    # O11：帮助与版本必须在建窗口之前就能答，否则 `文稿台.exe --help`
+    # 会先弹一个界面再打印，打包版甚至什么都看不到（窗口版 exe 没有控制台）。
+    if "--version" in sys.argv:
+        print("%s %s" % (APP_TITLE, VERSION))
+        sys.exit(0)
+    if ("--help" in sys.argv or "-h" in sys.argv) and "--cli" not in sys.argv:
+        print(CLI_HELP)
+        sys.exit(0)
 
     if "--cli" in sys.argv:
         sys.exit(run_cli(sys.argv[1:]))
@@ -9562,8 +12116,13 @@ def main():
         try:
             img, total = PV.render_page(args[0], page, 520, 640)
             print("OK %dx%d 第 %d / %d 页" % (img.width, img.height, page, total))
+            note = PV.last_note()
+            if note:
+                print("NOTE 已回退：%s" % note)
+                print("MODE %s" % PV.last_mode())
             sys.exit(0)
         except PV.PreviewError as exc:
+            # R08：损坏/加密/超时都要在明确时限内以非 0 退出，且原因能照着做
             print("FAIL [%s] %s" % (exc.code, exc.msg))
             sys.exit(1)
 

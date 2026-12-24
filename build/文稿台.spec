@@ -17,10 +17,24 @@ def _rel(*parts):
 
 # tkinterdnd2 自带 tkdnd 的 Tcl 二进制（win-x64 的 .dll 与 .tcl）。
 # 只 import 不 datas 的话，源码里能拖、exe 里一拖就 ModuleNotFound/TclError。
-# 质检 Q8：tkdnd 各平台二进制都进包会白白多几 MB，只收 win 平台。
-dnd_datas = [p for p in collect_data_files('tkinterdnd2')
-             if 'win' in p[0].replace('\\', '/').lower()
-             or p[0].replace('\\', '/').lower().endswith(('.tcl', '.tm'))]
+#
+# 质检 R4：原过滤条件
+#     if 'win' in path or path.endswith(('.tcl', '.tm'))
+# 有两个漏洞，实测 113 条几乎全进来了（包内 tkdnd 106/113）：
+#   ① `'win' in path` 会命中 win-x86 / win-arm64 / win-x64-tcl9，不只 win-x64；
+#   ② 后半句 `.tcl` 几乎放行所有平台——每个 linux/osx 目录里都有 tkdnd.tcl。
+# 现在按「目录段」精确判：路径里必须有 `/tkdnd/win-x64/` 这一段。
+# 只用 win-x64：本程序是 64 位打包产物，x86/arm64/tcl9 的二进制都是死重量。
+# `.lib` 是给 C 链接器用的导入库，运行时只要 .dll 与 .tcl，一并排掉。
+# 改动后要用 CArchive TOC 复核条数（应为 9 条）。
+def _is_target_tkdnd(src):
+    seg = '/' + src.replace('\\', '/').lower().lstrip('/')
+    if '/tkdnd/win-x64/' not in seg:
+        return False
+    return not seg.endswith('.lib')
+
+
+dnd_datas = [p for p in collect_data_files('tkinterdnd2') if _is_target_tkdnd(p[0])]
 dnd_hidden = collect_submodules('tkinterdnd2')
 
 # 质检 Q8：规则目录改成按文件白名单打包——过去整个目录塞进去，
@@ -42,8 +56,10 @@ WENGAO_MODULES = [
     'wengao.doc.gw_kinds', 'wengao.doc.gw_paginate', 'wengao.doc.gw_paint',
     'wengao.doc.gw_pdf', 'wengao.doc.gw_pdf3', 'wengao.doc.gw_rules',
     'wengao.check.gw_check', 'wengao.check.gw_geom', 'wengao.check.gw_diag',
+    'wengao.check.gw_fix',
     'wengao.ui.gw_ui', 'wengao.ui.gw_manual', 'wengao.ui.gw_preview',
     'wengao.ui.gw_stepper', 'wengao.ui.gw_wizard', 'wengao.ui.gw_job',
+    'wengao.ui.gw_icons',
 ]
 
 a = Analysis(

@@ -1,0 +1,97 @@
+{
+  "schema": "gw_perf_v1",
+  "created": "2026-12-24 12:57:36",
+  "version": "4.1.10",
+  "machine": {
+    "平台": "Windows-10-10.0.19045-SP0",
+    "处理器": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "核数": 12,
+    "Python": "3.12.8",
+    "实现": "CPython",
+    "主机名_哈希": "25a60fbd1b1937fd",
+    "_主机名说明": "只存哈希：报告要能贴进 issue，不该带出内网机器名。",
+    "字体环境": {
+      "中文字体数": 432,
+      "西文字体数": 230
+    },
+    "Office": "Word",
+    "可用内存MB": 3400.5
+  },
+  "budget": {
+    "warn_ratio": 1.2,
+    "block_ratio": 1.3,
+    "noise_ratio": 1.1,
+    "abs_floor_seconds": 0.1,
+    "warn_abs_seconds": 0.1,
+    "block_abs_seconds": 0.2,
+    "scaling_max_ratio": 1.35,
+    "samples": 3,
+    "small_samples": 7,
+    "mem_floor_mb": 2048,
+    "timeout_seconds": 900
+  },
+  "samples_per_case": 1,
+  "total_seconds": 1.98,
+  "peak_mem_mb": 57.9,
+  "free_mem_mb_min": 3586.4,
+  "mem_floor_mb": 2048,
+  "cases": {
+    "check_small": {
+      "name": "校验小稿",
+      "median": 0.056,
+      "p95": 0.056,
+      "min": 0.056,
+      "max": 0.056,
+      "samples": [
+        0.056
+      ],
+      "warmup": 0.074,
+      "free_mem_mb": 3602.1,
+      "meta": {
+        "paragraphs": 21,
+        "chars": 462
+      },
+      "noisy": false
+    },
+    "format_small": {
+      "name": "排版小稿",
+      "median": 0.562,
+      "p95": 0.562,
+      "min": 0.562,
+      "max": 0.562,
+      "samples": [
+        0.562
+      ],
+      "warmup": 0.704,
+      "free_mem_mb": 3586.4,
+      "meta": {
+        "paragraphs": 21,
+        "chars": 462
+      },
+      "noisy": false
+    }
+  },
+  "compare": [
+    {
+      "key": "check_small",
+      "name": "校验小稿",
+      "state": "ok",
+      "detail": "0.051s → 0.056s（+0.005s，×1.10，按中位数判）"
+    },
+    {
+      "key": "format_small",
+      "name": "排版小稿",
+      "state": "ok",
+      "detail": "0.577s → 0.562s（×0.97，基线 0.577s，按中位数判）"
+    }
+  ],
+  "scaling": null,
+  "same_env_as_baseline": true,
+  "baseline_created": "",
+  "calib": {
+    "seconds": 0.1164,
+    "baseline_seconds": 0.1292,
+    "ratio": 0.901
+  },
+  "verdict": "pass"
+}

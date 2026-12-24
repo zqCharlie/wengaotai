@@ -38,6 +38,14 @@ pwsh -NoProfile -File 跑回归.ps1
 
 # 只跑设置页四宫格（四卡各画自身配色、选中不改尺寸、方向键、动效三选）
 & "$env:TEMP\pyrun\python.exe" test_theme_cards.py
+
+# 只跑性能基准（O16，只读；结果写 tests\report_perf.json）
+# 这条不进每次提交，放 nightly / 发版前：一项 200 页就要几秒到几十秒，硬卡每次提交会被关掉
+& "$env:TEMP\pyrun\python.exe" bench_core.py
+& "$env:TEMP\pyrun\python.exe" bench_core.py --quick                 # 只跑 1 次冒烟
+& "$env:TEMP\pyrun\python.exe" bench_core.py --force-baseline         # 重建基线（需明确同意）
+& "$env:TEMP\pyrun\python.exe" bench_core.py --only format_200p,check_200p
+& "$env:TEMP\pyrun\python.exe" test_o16_perf.py                       # 预算判定逻辑本身的自测
 ```
 
 两者的退出码：0 = 完全一致，1 = 有差异（可直接挂到提交前检查里）。
@@ -97,11 +105,20 @@ pwsh -NoProfile -File 跑回归.ps1
    位置尺寸一致，脚本已把它单列为提示，不计入差异。
 3. 回归跑的是源码引擎，不是打包后的 exe；exe 与源码同源，发布前另用
    `公文排版工具.exe --cli` 抽 1–2 份稿人工核对即可。
+4. 性能基线（`perf_budget.json` 的 baseline 段）**只对采集它的那台机器成立**。
+   换机器 / 装字体 / 换 Office 版本后，`report_perf.json` 里 `machine` 段会变，
+   脚本自动降级成「只记录不判红」，不会拿别人的绝对值卡你。
+   要在这台机器上重新卡预算，就 `bench_core.py --force-baseline` 并写明原因。
+5. 性能项的第一次运行必然更慢（建字体表、转换缓存、模块惰性导入）。
+   `bench_core.py` 默认**先热身一次不计入**，只采后几次的中位数；
+   `perf.json` 里 `warmup` 字段保留那次冷值，想看「冷缓存到底多冷」看它。
 
 ## 维护规矩
 
 - 重建基线必须显式加参数，且要先确认差异是自己想要的：
-  `compare.py --force-baseline` / `ui_geometry.py --force-baseline`
+  `compare.py --force-baseline` / `ui_geometry.py --force-baseline` / `bench_core.py --force-baseline`
+- 重建性能基线时，脚本会先把「本次 vs 上一版」打出来再覆盖，那段输出要粘进提交说明，
+  否则下一次没人说得清「为什么慢了 15% 还算基线」。
 - 新增样稿：往 `样稿\` 里放 `.docx` 就会被自动纳入；放进去那次要重建基线。
 - **别把排版结果写进 `样稿\`**：用例是按目录枚举的，`xxx_排版.docx` 会被当成一份新样稿，用例数和基线里都会多出一份。排版结果请写到 `%TEMP%\gw_regression_out`（compare.py 本来就这么做）。
 - 有意改了排版规则（比如行距从 29 磅改 28 磅）时，先改 `src\gw_rules.py` 的出厂值，

@@ -99,7 +99,7 @@ def main():
                               if not fn.lower().endswith(".docx")], [])
     true("samples/ 目录存在", os.path.isdir(ex_dir))
 
-    print("\n五、S4 版本号有单一真相源且 19 处一致")
+    print("\n五、S4 版本号有单一真相源且全部一致")
     cv = os.path.join(ROOT, "release", "tools", "check_versions.py")
     true("check_versions.py 存在", os.path.isfile(cv))
     if os.path.isfile(cv):

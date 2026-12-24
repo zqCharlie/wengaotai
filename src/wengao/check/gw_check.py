@@ -5,9 +5,11 @@
 只读文件，不改内容；规则数值全部来自 gw_engine.PRESETS，不在这里抄第二份。
 """
 
+import hashlib
 import json
 import os
 import re
+import time
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH as AL
@@ -289,7 +291,12 @@ def _rules_dir():
 
 
 REG_PATH = os.path.join(_rules_dir(), "判据表.json")
+# O03：判据表带自己的 schema 版本。v1 是「只有 版本/说明/判据」的老表；
+# v2 起每条判据记 `origin`（factory / user / judge_registry），报告能说清
+# 这条结论来自出厂判据、用户自建，还是本次运行现登记的新判据。
+JUDGE_SCHEMA = 2
 _REG = None
+_REG_ORIGIN_KEYS = set()      # 载入时表里已有的键；之后新出现的键就是运行期登记的
 
 
 def _user_reg():
@@ -316,48 +323,257 @@ def _reg_write_path():
     return REG_PATH
 
 
+def judge_hash(reg=None):
+    """判据表指纹：只对「id → 组/标题/开关」做摘要，与文件里的行序无关。
+
+    O03：把两行判据在 JSON 里换个位置，指纹必须不变——否则「顺序变了」
+    会被误读成「判据变了」，历史报告就没法比。反过来，改标题或关掉一条，
+    指纹必须变，这样报告才有审计价值。
+    """
+    reg = _load_reg() if reg is None else reg
+    rows = []
+    for item in (reg.get("判据") or {}).values():
+        if not isinstance(item, dict):
+            continue
+        rows.append([str(item.get("id") or ""), str(item.get("group") or ""),
+                     str(item.get("title") or ""), bool(item.get("enabled", True))])
+    rows.sort()
+    raw = json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha1(raw).hexdigest()[:12]
+
+
+# 兼容旧名：报告里用的是「判据表哈希」这个说法，函数名留两个入口
+_judge_hash = judge_hash
+
+
+def _migrate_reg(reg):
+    """判据表 schema 迁移：老表补 `schema`/`origin`，返回 (新表, 是否有改动)。
+
+    只补字段，不动任何 id —— 「禁止按首次出现顺序悄悄重排既有编号」是硬约束，
+    历史报告指向的 R0xx 必须一直是同一条判据。
+    """
+    if not isinstance(reg, dict):
+        return {"版本": JUDGE_SCHEMA, "说明": "", "判据": {}}, True
+    changed = False
+    if reg.get("schema") != JUDGE_SCHEMA:
+        reg["schema"] = JUDGE_SCHEMA
+        changed = True
+    if int(reg.get("版本") or 1) < JUDGE_SCHEMA:
+        reg["版本"] = JUDGE_SCHEMA
+        changed = True
+    for item in (reg.get("判据") or {}).values():
+        if isinstance(item, dict) and not item.get("origin"):
+            # 老表里的条目都来自随包发布的判据表
+            item["origin"] = "user" if item.get("custom") else "factory"
+            changed = True
+    return reg, changed
+
+
+def _backup_reg(path):
+    """写新表前留一份 .bak：迁移出错时能原样退回。"""
+    try:
+        if os.path.isfile(path):
+            import shutil
+            shutil.copy2(path, path + ".bak")
+            return path + ".bak"
+    except Exception:
+        pass
+    return ""
+
+
 def _load_reg():
-    global _REG
+    global _REG, _REG_ORIGIN_KEYS
     if _REG is not None:
         return _REG
     path = _reg_read_path()
     if os.path.exists(path):
         try:
-            _REG = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as f:
+                reg = json.load(f)
+            reg, changed = _migrate_reg(reg)
+            _REG_ORIGIN_KEYS = set((reg.get("判据") or {}).keys())
+            _REG = reg
+            if changed:
+                # 迁移只在内存里补字段；真正落盘交给 save_reg（它会先备份）。
+                # 这样「只看一眼校验结果」不会因为读表就把用户的文件改了。
+                pass
             return _REG
         except Exception:
             pass
-    _REG = {"版本": 1, "说明": "判据注册表：id 稳定、enabled 可关、why/fix 给人看", "判据": {}}
+    _REG = {"schema": JUDGE_SCHEMA, "版本": JUDGE_SCHEMA,
+            "说明": "判据注册表：id 稳定、enabled 可关、why/fix 给人看", "判据": {}}
+    _REG_ORIGIN_KEYS = set()
     return _REG
 
 
 def save_reg():
+    """写回判据表。重号一律拒绝——宁可这次不写，也不能把表写成有两行同号。
+
+    O03：`--disable R072` 命中两条判据的根因就是重号被静默写回；
+    这里在入口处拦住，并按 id 排序，保证文件行序稳定、指纹可比。
+    """
+    global _REG_ORIGIN_KEYS
     reg = _load_reg()
+    dups = duplicate_rule_ids(reg)
+    if dups:
+        detail = "；".join("%s → %s" % (rid, "、".join(keys)) for rid, keys in sorted(dups.items()))
+        raise ValueError("判据表里有重号，已拒绝写回：%s" % detail)
     reg["判据"] = dict(sorted(reg["判据"].items(), key=lambda kv: kv[1]["id"]))
-    with open(_reg_write_path(), "w", encoding="utf-8") as f:
+    path = _reg_write_path()
+    _backup_reg(path)
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(reg, f, ensure_ascii=False, indent=1)
+    _REG_ORIGIN_KEYS = set(reg["判据"].keys())
+    return path
+
+
+def _next_rule_id(reg):
+    """分配一个未被占用的判据编号。
+
+    R06：原来是 `len(reg["判据"]) + 1`——一旦有条目被删掉，长度回退，
+    新条目就会拿到一个**已经在用**的编号（本机就是这样撞出两个 R072 的）。
+    改成「现有最大号 +1」，并且跳过任何已占用的号，保证只增不撞。
+    """
+    used = set()
+    for item in (reg.get("判据") or {}).values():
+        if isinstance(item, dict):
+            rid = str(item.get("id") or "")
+            if rid:
+                used.add(rid)
+    top = 0
+    for rid in used:
+        if rid.startswith("R") and rid[1:].isdigit():
+            top = max(top, int(rid[1:]))
+    n = top + 1
+    while ("R%03d" % n) in used:
+        n += 1
+    return "R%03d" % n
+
+
+def duplicate_rule_ids(reg=None):
+    """查判据表里的重号：返回 {id: [key1, key2, ...]}，没有重号返回空字典。
+
+    R06：`--disable R072` 会命中所有同号条目，误关无关规则；
+    所以加载时要把重号找出来（界面/命令行据此告警）。
+    """
+    reg = _load_reg() if reg is None else reg
+    groups = {}
+    for key, item in (reg.get("判据") or {}).items():
+        if isinstance(item, dict) and item.get("id"):
+            groups.setdefault(str(item["id"]), []).append(key)
+    return {rid: keys for rid, keys in groups.items() if len(keys) > 1}
+
+
+def _norm_title(title):
+    """判据键的归一化：标题里的数字与引号都不算语义差异。"""
+    t_norm = re.sub(r"[\u300c\u300d\u201c\u201d]", "", title or "")
+    return re.sub(r"\d+(\.\d+)?", "#", t_norm)
 
 
 def rule_of(group, title):
     """返回 (id, enabled)；新判据自动登记"""
+    rid, enabled, _src = rule_of_ex(group, title)
+    return rid, enabled
+
+
+def rule_of_ex(group, title):
+    """返回 (id, enabled, source)。
+
+    O03 的 `source` 就是报告里每条结论的 `rule_source`：
+      - `factory`          随包发布的判据表里本来就有；
+      - `user`             用户在判据表里加/改过的条目；
+      - `judge_registry`   本次运行第一次遇到、当场登记的新判据。
+    有了它，「这条结论依据哪条规则」不用再去翻判据表对号。
+    """
     reg = _load_reg()
     # 标题里带数字（"版心 152 × 229 mm"、"字体字号 7 处不符"）会一份文档一个 ID，
     # 归一成 # 再登记，判据表才不会随文档膨胀
     # 引号不算语义：同一句话用「」还是“”写，必须是同一条判据
     # （v3.0 改文案时曾因换引号凭空多出 18 个 ID，覆盖统计直接掉到 80%）
-    t_norm = re.sub(r"[\u300c\u300d\u201c\u201d]", "", title or "")
-    t_norm = re.sub(r"\d+(\.\d+)?", "#", t_norm)
-    key = "%s｜%s" % (group, t_norm)
+    key = "%s｜%s" % (group, _norm_title(title))
     item = reg["判据"].get(key)
     if item is None:
-        n = len(reg["判据"]) + 1
-        item = {"id": "R%03d" % n, "group": group, "title": t_norm, "enabled": True,
-                "why": "", "fix": ""}
+        item = {"id": _next_rule_id(reg), "group": group, "title": _norm_title(title),
+                "enabled": True, "why": "", "fix": "", "origin": "judge_registry"}
         reg["判据"][key] = item
-    return item["id"], bool(item.get("enabled", True))
+    src = item.get("origin") or ("factory" if key in _REG_ORIGIN_KEYS else "judge_registry")
+    return item["id"], bool(item.get("enabled", True)), src
+
+
+# ------------------------------------------------------------------ 报告小工具
+def _app_version():
+    """当前版本号。取不到（模块被单独 import）就留空，不编一个假的。"""
+    try:
+        from wengao.infra import gw_update_config as U
+        return str(U.APP_VERSION)
+    except Exception:
+        return ""
+
+
+def _make_locator(text, snippet, para):
+    """O01：把「段落下标 + 片段」反算成字符区间与上下文。
+
+    `snippet` 是校验器截的前 40/60 字，在段内不一定唯一（同一段两处同样的错）。
+    因此这里只在**能唯一定位**时给区间：片段出现两次以上、或片段被截断导致
+    尾部对不上原文时，`char_start/char_end` 留 None，只保留段落级坐标。
+    宁可只给到段，也不要指错词——指错比不指更让人不信任结果。
+    """
+    if para is None:
+        return None
+    occ = []
+    if snippet:
+        pos = text.find(snippet)
+        while pos >= 0 and len(occ) < 3:
+            occ.append(pos)
+            pos = text.find(snippet, pos + 1)
+    if len(occ) == 1:
+        start = occ[0]
+        end = start + len(snippet)
+    else:
+        start = end = None       # 没片段 / 片段重复：只给到段，不猜字位
+    loc = {"para_index_source": int(para), "para_index_processed": int(para),
+           "char_start": start, "char_end": end,
+           "context_before": "", "context_after": "", "page": None}
+    if start is not None:
+        loc["context_before"] = text[max(0, start - 12):start]
+        loc["context_after"] = text[end:end + 12]
+    return loc
+
+
+def _pos_text(it):
+    """报告「位置」列：第 N 段（+ 第 a–b 字）。没有段落坐标就写「全文」。"""
+    p = it.get("para")
+    if p is None:
+        return "全文"
+    s = "第 %d 段" % (p + 1)
+    loc = it.get("locator") or {}
+    a, b = loc.get("char_start"), loc.get("char_end")
+    if a is not None and b is not None:
+        s += "第 %d–%d 字" % (a + 1, b)
+    return s
+
+
+def _md_cell(s):
+    """Markdown 表格单元：竖线与换行会把表格撑坏，先转义掉。"""
+    return (str(s or "").replace("|", "\\|").replace("\r", " ")
+            .replace("\n", " ").strip())
+
 
 
 class Report(object):
+    """一份校验结果。
+
+    O01/O02/O03 之后，它不只是「给人看的清单」，而是一份**可定位、可机读、
+    可溯源**的结果对象：
+
+    - 每条 `items[]` 带 `locator`（段落下标 + 字符区间 + 上下文），界面据此跳转定位；
+    - `to_dict()/from_dict()` 是 `check_report_v1` 契约的对称实现，CLI 与任务中心直接吃；
+    - `rule_context` 记录这次用的规则文件指纹、判据表版本与哈希、被关掉的判据，
+      同一份稿子在不同规则版本下出的报告不再长得一模一样。
+    """
+
+    SCHEMA = "check_report_v1"
+
     def __init__(self, path, cfg, preset_key):
         self.path = path
         self.cfg = cfg
@@ -365,13 +581,27 @@ class Report(object):
         self.items = []
         self.paras = 0
         self.chars = 0
+        self.generated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+        self.tool_version = _app_version()
+        self.rule_context = None          # 由 _read_rule_context() 现算，见 to_dict()
+        self._doc = None                  # 定位回填用，不参与序列化
 
-    def add(self, level, group, title, detail="", fix="", para=None, snippet=""):
-        rid, enabled = rule_of(group, title)
+    # ------------------------------------------------------------ 追加条目
+    def add(self, level, group, title, detail="", fix="", para=None, snippet="",
+            locator=None, expected=None):
+        """登记一条结论。
+
+        `locator` 直接给定时原样保存；不给就留 None，等 `check_docx` 收尾时
+        由 `fill_locators()` 按 `para` + `snippet` 反算出字符区间——
+        这样几十处调用点不必各写一遍偏移计算，也不会有人漏写。
+        """
+        rid, enabled, source = rule_of_ex(group, title)
         if not enabled:                       # 规则表里关掉的判据：不报，也不占位
             return None
         it = {"id": rid, "level": level, "group": group, "title": title,
-              "detail": detail, "fix": fix, "para": para, "snippet": snippet[:60]}
+              "detail": detail, "fix": fix, "para": para, "snippet": snippet[:60],
+              "rule_source": source, "expected": expected or "",
+              "locator": locator}
         self.items.append(it)
         return it
 
@@ -387,24 +617,151 @@ class Report(object):
             return "%d 处需你确认" % self.count(WARN)
         return "校验通过"
 
+    def summary(self):
+        return {"total": len(self.items), "ok": self.count(OK), "warn": self.count(WARN),
+                "err": self.count(ERR), "skip": self.count(SKIP)}
+
+    # ------------------------------------------------------------ O01 定位
+    def fill_locators(self, doc):
+        """按 `para` + `snippet` 回填字符区间；找不到就留 None，绝不猜。
+
+        `para` 是 `doc.paragraphs` 的下标（校验器全程直接读原文档，不做预处理），
+        所以 source 与 processed 两个下标目前恒等；分开写是为了将来引入
+        「预处理后段落序号」时不破坏契约。
+        """
+        self._doc = doc
+        try:
+            texts = [p.text for p in doc.paragraphs]
+        except Exception:
+            return self
+        for it in self.items:
+            if it.get("locator"):
+                continue
+            i = it.get("para")
+            if i is None or not (0 <= i < len(texts)):
+                continue                     # 段落级坐标都没有，就不给 locator
+            it["locator"] = _make_locator(texts[i], it.get("snippet") or "", i)
+        return self
+
+    def para_text(self, item):
+        """取某条结论对应的段落原文（界面预览定位时用）。"""
+        i = (item or {}).get("para")
+        try:
+            paras = self._doc.paragraphs if self._doc is not None else []
+            if i is not None and 0 <= i < len(paras):
+                return paras[i].text
+        except Exception:
+            pass
+        return ""
+
+    # ------------------------------------------------------------ O03 溯源
+    def read_rule_context(self):
+        """现算规则上下文：规则文件指纹 + 判据表版本/哈希 + 被关掉的判据。"""
+        if self.rule_context is not None:
+            return self.rule_context
+        ctx = {"app_version": self.tool_version,
+               "preset_key": self.preset_key,
+               "rule_file": "", "rule_custom": False,
+               "rules_schema_version": 0, "rule_hash": "",
+               "judge_table_version": 0, "judge_table_hash": "",
+               "judge_table_path": REG_PATH,
+               "disabled_rules": []}
+        try:
+            from wengao.doc import gw_rules as _R
+            st = _R.state()
+            ctx["rule_file"] = st.get("path") or ""
+            ctx["rule_custom"] = bool(st.get("custom"))
+        except Exception:
+            pass
+        try:
+            from wengao.infra import gw_migrate as _M
+            ctx["rules_schema_version"] = int(getattr(_M, "SCHEMA", 0))
+            ctx["rule_hash"] = _M.rule_hash(self.cfg)
+        except Exception:
+            pass
+        try:
+            reg = _load_reg()
+            ctx["judge_table_version"] = int(reg.get("版本") or 0)
+            ctx["judge_table_hash"] = _judge_hash(reg)
+            ctx["disabled_rules"] = sorted(
+                str(it.get("id")) for it in (reg.get("判据") or {}).values()
+                if isinstance(it, dict) and it.get("id") and not it.get("enabled", True))
+        except Exception:
+            pass
+        self.rule_context = ctx
+        return ctx
+
+    # ------------------------------------------------------------ O02 契约
+    def to_dict(self):
+        """`check_report_v1`：字段全显式，未知字段由 from_dict 忽略。"""
+        return {
+            "schema": self.SCHEMA,
+            "tool_version": self.tool_version,
+            "generated_at": self.generated_at,
+            "preset_key": self.preset_key,
+            "source_file": self.path,
+            "source_name": os.path.basename(self.path or ""),
+            "paragraphs": self.paras,
+            "chars": self.chars,
+            "verdict": self.verdict,
+            "summary": self.summary(),
+            "rule_context": dict(self.read_rule_context()),
+            "items": [dict(it) for it in self.items],
+        }
+
+    @classmethod
+    def from_dict(cls, data, cfg=None, preset_key=None):
+        """与 to_dict 对称：读回来的报告能原样再导出一次。"""
+        if not isinstance(data, dict):
+            raise ValueError("校验报告必须是 JSON 对象")
+        schema = data.get("schema")
+        if schema and schema != cls.SCHEMA:
+            raise ValueError("不认识的报告格式：%s（支持 %s）" % (schema, cls.SCHEMA))
+        rep = cls(data.get("source_file") or "", cfg or {}, preset_key
+                  or data.get("preset_key") or "gb9704")
+        rep.generated_at = data.get("generated_at") or rep.generated_at
+        rep.tool_version = data.get("tool_version") or rep.tool_version
+        rep.paras = int(data.get("paragraphs") or 0)
+        rep.chars = int(data.get("chars") or 0)
+        rep.rule_context = data.get("rule_context") or None
+        rep.items = [dict(it) for it in (data.get("items") or [])
+                     if isinstance(it, dict)]
+        return rep
+
     def to_markdown(self):
-        cfg = self.cfg
-        m = cfg["margins_mm"]
+        cfg = self.cfg or {}
+        m = (cfg.get("margins_mm") or {}) if cfg else {}
         lines = []
         lines.append("# 公文格式校验报告")
         lines.append("")
-        lines.append("- 文件：`%s`" % os.path.basename(self.path))
+        lines.append("- 文件：`%s`" % os.path.basename(self.path or ""))
         if self.chars:
             lines.append("- 正文：%d 段，约 %d 字" % (self.paras, self.chars))
         lines.append("- 标准：%s（%s）" % (cfg.get("name", self.preset_key), self.preset_key))
-        lines.append("- 版心：A4 %s × %s mm，页边距 上 %.0f / 下 %.0f / 左 %.0f / 右 %.0f mm"
-                     % ("210", "297", m["top"], m["bottom"], m["left"], m["right"]))
+        if m:
+            lines.append("- 版心：A4 %s × %s mm，页边距 上 %.0f / 下 %.0f / 左 %.0f / 右 %.0f mm"
+                         % ("210", "297", m.get("top", 0), m.get("bottom", 0),
+                            m.get("left", 0), m.get("right", 0)))
+        # O03：页眉就把「这报告是哪套规则出的」钉住，历史报告才可比
+        rc = self.read_rule_context()
+        if rc:
+            src = "自定义" if rc.get("rule_custom") else "出厂"
+            lines.append("- 规则：%s（schema %s，指纹 `%s`）"
+                         % (src, rc.get("rules_schema_version") or "—",
+                            rc.get("rule_hash") or "—"))
+            lines.append("- 判据表：v%s（指纹 `%s`）%s"
+                         % (rc.get("judge_table_version") or "—",
+                            rc.get("judge_table_hash") or "—",
+                            "，已关 %d 条：%s" % (len(rc["disabled_rules"]),
+                                                 "、".join(rc["disabled_rules"]))
+                            if rc.get("disabled_rules") else ""))
+            lines.append("- 生成：v%s · %s" % (self.tool_version, self.generated_at))
         lines.append("")
         lines.append("## 结论")
         lines.append("")
+        s = self.summary()
         lines.append("**%s** — 通过 %d，提示 %d，不合规 %d，未检查 %d"
-                     % (self.verdict, self.count(OK), self.count(WARN),
-                        self.count(ERR), self.count(SKIP)))
+                     % (self.verdict, s["ok"], s["warn"], s["err"], s["skip"]))
         lines.append("")
         gap = [r for r in _font_plan(cfg) if r["state"] != "ok"]
         if gap:
@@ -420,6 +777,8 @@ class Report(object):
             lines.append("> 这几款字与本机无关，是标准要求的字体没装：字形与字宽会和国标略有出入。"
                          "装好字体后重排一次即可完全一致（版式页「字体体检」可一键安装）。")
             lines.append("")
+        # O02：六列。`snippet` 与 `fix` 各占一列，不再互相覆盖——
+        # 老版本 `snippet or fix` 让「怎么改」在有任何原文片段时整条消失。
         for level, head in ((ERR, "不合规（必须改）"), (WARN, "提示（建议人工确认）"),
                             (SKIP, "未检查")):
             rows = [i for i in self.items if i["level"] == level]
@@ -427,20 +786,29 @@ class Report(object):
                 continue
             lines.append("## " + head)
             lines.append("")
-            lines.append("| 段 | 检查项 | 应为 / 期望 | 实际 / 说明 |")
-            lines.append("|---:|---|---|---|")
+            lines.append("| 规则ID | 级别 | 检查项 | 位置 | 实际说明 | 修改建议 |")
+            lines.append("|---|---|---|---|---|---|")
             for it in rows:
-                lines.append("| %s | %s | %s | %s |"
-                             % ("—" if it["para"] is None else it["para"] + 1,
-                                it["title"], it["detail"] or it["title"],
-                                it["snippet"] or it["fix"] or ""))
+                actual = it.get("detail") or ""
+                snip = it.get("snippet") or ""
+                # snippet 往往是 detail 的截断（页边距那条就是），重复贴一遍只是噪音；
+                # 只有它带来 detail 里没有的原文时，才作为「原文片段」单独标出。
+                if snip and snip not in actual:
+                    actual = (actual + "；" if actual else "") + "“%s”" % snip
+                lines.append("| %s | %s | %s | %s | %s | %s |"
+                             % (it.get("id") or "—",
+                                LEVEL_CN.get(level, level),
+                                _md_cell(it.get("title") or ""),
+                                _md_cell(_pos_text(it)),
+                                _md_cell(actual),
+                                _md_cell(it.get("fix") or "")))
             lines.append("")
         oks = [i for i in self.items if i["level"] == OK]
         if oks:
             lines.append("## 通过项")
             lines.append("")
             for it in oks:
-                lines.append("- %s：%s" % (it["group"], it["title"]))
+                lines.append("- %s %s：%s" % (it.get("id") or "", it["group"], it["title"]))
             lines.append("")
         note = "> 校验只读文件，不改内容。规则数值来自「%s」预设" % cfg.get("name", "")
         try:
@@ -492,7 +860,8 @@ def check_docx(path, cfg=None, preset_key=None, log=None, pdf=None, geom_pages=N
 
     if not os.path.exists(path):
         r = Report(path, cfg, preset_key)
-        r.add(ERR, "文件", "文件不存在", "找不到这个文件", "确认路径是否正确")
+        r.add(ERR, "文件", "文件不存在", "找不到这个文件", "确认路径是否正确",
+              expected="能读到的 .docx 文件")
         return r
 
     try:
@@ -500,7 +869,7 @@ def check_docx(path, cfg=None, preset_key=None, log=None, pdf=None, geom_pages=N
     except Exception as exc:
         r = Report(path, cfg, preset_key)
         r.add(ERR, "文件", "文件打不开", "不是有效的 .docx 或已损坏：%s" % exc,
-              "用 Word / WPS 打开另存一次再校验")
+              "用 Word / WPS 打开另存一次再校验", expected="能正常打开的 .docx")
         return r
 
     rep = Report(path, cfg, preset_key)
@@ -519,6 +888,10 @@ def check_docx(path, cfg=None, preset_key=None, log=None, pdf=None, geom_pages=N
         geom_pages = int((getattr(R, "CHECK", {}) or {}).get(
             "采样页数", R.CHECK_DEFAULT.get("采样页数", 3)))
     add_geometry(rep, pdf, cfg, pages=geom_pages)
+
+    # O01：所有检查跑完再统一回填 locator。放在这里而不是每个 add() 里，
+    # 是为了让几十处调用点保持原样——漏写一处就少一条定位，很难发现。
+    rep.fill_locators(doc)
 
     if log:
         log("  %s（通过 %d / 提示 %d / 不合规 %d）"
@@ -1522,8 +1895,29 @@ def sibling_pdf(path):
     return pdf if os.path.exists(pdf) else None
 
 
-def report_for(path, out_md=None, cfg=None, preset_key="gb9704", pdf="auto"):
-    """命令行用：校验并把报告写到 out_md（默认同名 _校验报告.md）
+def write_report(rep, target, fmt="md"):
+    """把一份报告按 fmt 落盘；返回路径，写失败返回 None。
+
+    O02：`md` / `json` 都从这里出去，界面「导出报告」与 CLI 用同一套写盘逻辑，
+    不会出现「界面导出的 JSON 少字段、CLI 导出的多字段」这种两套契约。
+    """
+    try:
+        d = os.path.dirname(os.path.abspath(target))
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        if fmt == "json":
+            body = json.dumps(rep.to_dict(), ensure_ascii=False, indent=1)
+        else:
+            body = rep.to_markdown()
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(body)
+        return target
+    except Exception:
+        return None
+
+
+def report_for(path, out_md=None, cfg=None, preset_key="gb9704", pdf="auto", fmt="md"):
+    """命令行用：校验并把报告写到 out_md（默认同名 _校验报告.md / .json）
 
     pdf 默认 auto —— 有同名 PDF 就顺带做几何核对。
     """
@@ -1531,15 +1925,16 @@ def report_for(path, out_md=None, cfg=None, preset_key="gb9704", pdf="auto"):
         pdf = sibling_pdf(path)
     rep = check_docx(path, cfg=cfg, preset_key=preset_key, pdf=pdf)
     md = rep.to_markdown()
+    ext = ".json" if fmt == "json" else ".md"
     if out_md is None:
         base = os.path.splitext(os.path.basename(path))[0]
-        out_md = os.path.join(os.path.dirname(os.path.abspath(path)), base + "_校验报告.md")
+        out_md = os.path.join(os.path.dirname(os.path.abspath(path)),
+                              base + "_校验报告" + ext)
+    out_md = write_report(rep, out_md, fmt)
     try:
-        with open(out_md, "w", encoding="utf-8") as f:
-            f.write(md)
-    except Exception:
-        out_md = None
-    save_reg()
+        save_reg()
+    except ValueError:
+        pass                    # 重号时拒绝写回，但不该让「导出报告」因此失败
     return rep, md, out_md
 
 
@@ -1563,6 +1958,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     reg = _load_reg()
+    dups = duplicate_rule_ids(reg)
+    if dups and (a.disable or a.enable):
+        # R06：重号时一条命令会同时改掉几条无关规则，这种改动是不可见的误操作，
+        # 先把冲突说清楚并要求修好，别让用户以为只关了自己想关的那条。
+        detail = "；".join("%s → %s" % (rid, "、".join(keys)) for rid, keys in sorted(dups.items()))
+        print("判据表里有重号，无法确定要改哪一条：%s" % detail)
+        print("请先在 %s 里把重复的 id 改成未占用的编号，再执行 --disable/--enable。" % REG_PATH)
+        return 2
     if a.disable or a.enable:
         want = {x.strip().upper() for x in a.disable.split(",") if x.strip()}
         back = {x.strip().upper() for x in a.enable.split(",") if x.strip()}
@@ -1574,14 +1977,23 @@ def main(argv=None):
             elif item["id"] in back:
                 item["enabled"] = True
                 hit += 1
-        save_reg()
-        print("已修改 %d 条判据开关 → %s" % (hit, REG_PATH))
+        try:
+            save_reg()
+        except ValueError as exc:
+            print(str(exc))
+            return 2
+        print("已修改 %d 条判据开关 → %s（旧表已备份为 .bak）" % (hit, REG_PATH))
         return 0
     if a.list_rules:
         for key, item in sorted(reg["判据"].items(), key=lambda kv: kv[1]["id"]):
-            print("%s  %s  %-6s %s" % (item["id"], "开" if item.get("enabled", True) else "关",
-                                       item["group"], item["title"]))
+            print("%s  %s  %-6s %s"
+                  % (item["id"], "开" if item.get("enabled", True) else "关",
+                     item["group"], item["title"]))
         print("共 %d 条（%s）" % (len(reg["判据"]), REG_PATH))
+        print("判据表 v%s，指纹 %s"
+              % (reg.get("版本"), judge_hash(reg)))
+        if dups:
+            print("警告：有以下重号，--disable 无法区分 —— %s" % "、".join(sorted(dups)))
         return 0
     if not a.docx:
         ap.print_help()
@@ -1590,8 +2002,9 @@ def main(argv=None):
     print(md.split("\n")[0])
     print(rep.verdict)
     if a.json:
-        json.dump({"path": a.docx, "verdict": rep.verdict, "items": rep.items},
-                  open(a.json, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        # O02：原来这里直接 dump items，没有 schema / rule_context / summary，
+        # 与界面导出的报告不是同一份契约。现在统一走 to_dict()。
+        write_report(rep, a.json, "json")
         print("JSON →", a.json)
     if out:
         print("报告 →", out)

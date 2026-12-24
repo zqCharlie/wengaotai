@@ -9,6 +9,7 @@
 - 支持取消下载、失败重试、稍后再说（强制更新时不给）；
 - 真正替换/重启由上游 `AutoUpdater.install()` 的批处理完成，返回后本进程立刻退出。
 """
+import json
 import os
 import queue
 import re
@@ -40,43 +41,146 @@ def _fmt_bytes(n):
 _NOTE_VERSION_RE = re.compile(
     r"^\s*文稿台\s*v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.\-]+)?\s*[：:]\s*")
 
+# T10：条目已有的编号/项目符号前缀。四种写法先归一成一种，避免「· 1. xxx」双标记。
+_NOTE_MARK_RE = re.compile(
+    r"^\s*(?:[·•▪◦*\-–—]+\s*|\(?\d{1,2}[.)、]\s*|（\d{1,2}）\s*|\(\d{1,2}\)\s*)+")
+
 
 def _format_notes(notes):
-    """把更新说明排成「一条一行」的项目符号列表（迭代13）。
+    """把更新说明排成「一条一行」的项目符号列表。
 
-    - 清单里写成多行的 notes：一行一条，直接成条；
-    - 旧版单段长说明：去掉「文稿台 vX：」前缀后按句号/分号拆条，避免糊成一坨；
-    - 每条去掉句尾标点、前缀统一为「· 」，返回值用换行连接供 Label 逐行显示。
+    T10 起改成「先尊重原文结构，只在必要时才动刀」：
+
+    - 清单里已经分行写的：**一行一条，原样保留**，只把 `1.` / `（1）` / `•` / `-`
+      这类前缀统一成 `· `（避免出现 `· 1. xxx` 这种双重标记）；
+    - 旧版「一整段没有换行」的长说明：才按句号/分号拆条，且**把标点留在原处**
+      （句末句号保留，作为条尾的分号去掉），不再一律吞掉标点；
+    - 行内的空白与标点一律不动，交给 Text 的 `wrap="word"` 折行
+      （超长 URL/英文串 Tk 会在字符边界硬断，不会再溢出窗口）。
+
+    返回值用换行连接，供只读 Text 逐行显示（T09 的可滚动说明区）。
     """
     raw = str(notes or "").strip()
     if not raw:
         return ""
     raw = _NOTE_VERSION_RE.sub("", raw, count=1)
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.strip() for ln in raw.split("\n")]
+    body = [ln for ln in lines if ln]
+    if not body:
+        return ""
     items = []
-    for line in re.split(r"[\r\n]+", raw):
-        line = line.strip()
+    # 只在「整段挤成一行」的旧格式上拆句。两个信号任一成立就算旧格式：
+    # ① 长度超过 60 字（作者显然没分行）；② 段中已有分号且只以一个句号收尾
+    #    （`第一条；第二条。` —— 分号在这里就是并列分隔，不拆会读成一个长句）。
+    # 多行说明是作者自己排好的结构，绝不拆。
+    legacy_single = False
+    if len(body) == 1:
+        one = body[0]
+        legacy_single = (len(one) > 60
+                         or ("；" in one[:-1] or ";" in one[:-1]))
+    for line in body:
+        line = _NOTE_MARK_RE.sub("", line).strip()
         if not line:
             continue
-        line = re.sub(r"^[·•*\-]\s*", "", line).strip()
-        for part in re.split(r"[；;。]+", line):
-            part = part.strip().rstrip("；;。，, ")
-            if part:
-                items.append(part)
-    return "\n".join("· " + x for x in items)
+        if legacy_single:
+            items.extend(_split_sentences(line))
+        else:
+            items.append(line)
+    out = []
+    for it in items:
+        it = it.strip()
+        if it.endswith(("；", ";")):
+            it = it[:-1].rstrip()
+        if it:
+            out.append("· " + it)
+    return "\n".join(out)
+
+
+def _split_sentences(line):
+    """按句号/分号切句，标点留在前一段末尾（T10：不再无差别吞标点）。
+
+    分号在原文里是「并列项的分隔」，一旦拆成独立条目它就是句末了，
+    换成句号才读得顺（`第一条；第二条。` → `第一条。` / `第二条。`）。
+    句号照原样保留；条尾残留的分号不会再出现，因此也不会被后面的
+    「条尾分号去掉」误删标点。
+    """
+    out, buf = [], ""
+    for ch in line:
+        if ch in "；;。":
+            seg = buf.strip()
+            if seg:
+                out.append(seg + "。")
+            buf = ""
+        else:
+            buf += ch
+    tail = buf.strip()
+    if tail:
+        out.append(tail)
+    return out
 
 
 def _is_frozen():
     return bool(getattr(sys, "frozen", False))
 
 
+# ---------------------------------------------------------------- F0 强制更新
+# 报告 F0 / 第 5 章 5.4.1：客户端侧的最低版本硬拦截。
+# 协议不新增字段——仍由 `app_updater` 消费清单的 `min_version` / `mandatory`，
+# 当前版本低于 `min_version` 时它会把 `manifest["mandatory"]` 归一为 True；
+# 这里只做三件事：把「已知的最低版本要求」持久化、跨重启/断网维持拦截、收敛出口。
+# 严禁在此绕过验签或覆盖逻辑（见报告 4.3 WP2 硬约束）。
+_REQUIRED_SCHEMA = 1
+_REQUIRED_NAME = "required_update.json"
+
+
+def _required_file():
+    """最低版本要求缓存：<数据根>/config/required_update.json。"""
+    try:
+        return os.path.join(P.config_dir(), _REQUIRED_NAME)
+    except Exception:
+        return ""
+
+
+def _valid_version(value):
+    """校验版本号合法（SemVer，与清单同一套规则）；非法返回空串。"""
+    text = str(value or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    if not text or not app_updater.VERSION_RE.match(text):
+        return ""
+    try:
+        app_updater.parse_version(text)
+    except Exception:
+        return ""
+    return text
+
+
+def _version_lt(left, right):
+    """left < right 时返回 True；任一版本非法按「不小于」处理（保守：不误锁）。"""
+    a, b = _valid_version(left), _valid_version(right)
+    if not a or not b:
+        return False
+    try:
+        return app_updater.parse_version(a) < app_updater.parse_version(b)
+    except Exception:
+        return False
+
+
+
 class UpdateDialog:
-    """检查更新 / 进度 / 结果弹窗：固定 700×460，切换状态不改变窗口大小。"""
+    """检查更新 / 进度 / 结果弹窗：固定 700×520，切换状态不改变窗口大小。
+
+    T09：内容区比原来的 460 高了 60px，其中约 60px 留给可以滚动的说明区；
+    矮屏（`app._short`）按同一比例压到 700×470，并同步压缩说明区最大高度。
+    """
 
     def __init__(self, mgr):
         self.mgr = mgr
         self.app = mgr.app
         p = self.app.px
-        self.win = self.app._sheet("检查更新", 700, 460)
+        short = bool(getattr(self.app, "_short", False))
+        self.win = self.app._sheet("软件更新", 700, 470 if short else 520)
         self.win.resizable(False, False)
         self.win.protocol("WM_DELETE_WINDOW", self._on_close)
         self.body = tk.Frame(self.win, bg=self._pal()["paper"])
@@ -87,6 +191,15 @@ class UpdateDialog:
         self._prog = (0, 0)
         self._canvas = None
         self._pct_lbl = None
+        self._progress_kind = None
+        self._note_txt = None
+        self._note_bar = None
+        # F0：强制态下 Esc / X / Alt+F4 都不得把主界面释放出来。
+        # `_sheet_init` 默认把 <Escape> 绑成 win.destroy()，这里必须覆盖它。
+        try:
+            self.win.bind("<Escape>", lambda e: self._on_close())
+        except Exception:
+            pass
         self.app._sheet_done(self.win, grab=True)
 
     def _pal(self):
@@ -108,15 +221,23 @@ class UpdateDialog:
             self.mgr.dialog = None
 
     def _on_close(self):
+        """X / Esc / Alt+F4 的唯一入口（F0：强制态不得释放主界面）。"""
         st = self.mgr.state
+        if self.mgr.is_mandatory():
+            # 强制更新：唯一出口是「立即更新」或「退出程序」。
+            # 下载中允许取消下载，但取消后要回到强制提示，不能关窗放人。
+            if st == "downloading":
+                self.mgr.cancel_download()
+            return "break"
         if st in ("downloading",):
             self.mgr.cancel_download()
             self.close()
-        elif st in ("verifying", "extracting", "installing"):
+        elif st in ("verifying", "extracting", "installing", "restarting"):
             # 替换过程中不能关闭，交给后台跑完
-            return
+            return "break"
         else:
             self.close()
+        return "break"
 
     # ------------------------------------------------------------------ 通用组件
     def _clear(self):
@@ -128,6 +249,8 @@ class UpdateDialog:
                 pass
         self._canvas = None
         self._pct_lbl = None
+        self._note_txt = None
+        self._note_bar = None
 
     def _stop_anim(self):
         if self._anim_job is not None:
@@ -142,9 +265,15 @@ class UpdateDialog:
         return b
 
     def _build(self, kicker, heading, desc="", notes="", meta="", buttons=(),
-               progress_kind=None, mandatory=False, danger=False):
-        """重画整张内容。buttons: [(text, cmd, level)]，按从右到左排。"""
+               progress_kind=None, mandatory=None, danger=False):
+        """重画整张内容。buttons: [(text, cmd, level)]，按从右到左排。
+
+        `mandatory=None` 时从 `mgr.is_mandatory()` 取值（F0）：强制态即使某个
+        状态方法忘了显式传参，也不会漏掉「强制更新」徽标。
+        """
         self._clear()
+        if mandatory is None:
+            mandatory = bool(self.mgr.is_mandatory())
         p = self.app.px
         pal = self._pal()
         paper = pal["paper"]
@@ -171,12 +300,7 @@ class UpdateDialog:
                      bg=paper, anchor="w", justify="left",
                      wraplength=p(500)).pack(fill="x", pady=(0, p(4)))
         if notes:
-            box = tk.Frame(self.body, bg=pal["surface2"], highlightthickness=1,
-                           highlightbackground=pal["hair"])
-            box.pack(fill="x", pady=(p(6), p(4)))
-            tk.Label(box, text=notes, font=self.app.f_ui_s, fg=pal["text"],
-                     bg=pal["surface2"], anchor="w", justify="left",
-                     wraplength=p(492)).pack(fill="x", padx=p(12), pady=p(9))
+            self._note_area(notes)
         if meta:
             # 来源地址较长时，500 宽会折成两行把底部按钮顶掉；放宽到内容区全宽
             tk.Label(self.body, text=meta, font=self.app.f_ui_xs, fg=pal["text_muted"],
@@ -196,11 +320,122 @@ class UpdateDialog:
         tip.pack(fill="both", expand=True)
         if progress_kind == "indeterminate":
             self._tick_anim()
-        # 内容不足 460 时保持按钮沉底
+        # 内容不足窗口高度时保持按钮沉底
         try:
             self.win.update_idletasks()
         except Exception:
             pass
+
+    # ------------------------------------------------------------ 说明区（T09）
+    def _note_max_h(self):
+        """说明区的最大高度（物理像素）。矮屏再压一档，保证 meta 与按钮都在。"""
+        p = self.app.px
+        return p(120 if getattr(self.app, "_short", False) else 170)
+
+    def _note_area(self, notes):
+        """T09：可滚动的只读说明区，替代原来「6 逻辑行 + 静默 …」的截断。
+
+        为什么用 `Text` 而不是 `Canvas + Label`：
+        - 说明区要能被键盘选中复制（排障时用户会想要这段文字），Text 天然支持；
+        - `wrap="word"` 已经能在汉字/空格处折行，超长 URL 也会在字符边界硬断，
+          不会再溢出窗口；
+        - 高度按内容自适应，最多到 `_note_max_h()`，到顶后由 `ThinBar` 接管滚动。
+
+        高度为什么用「定高容器 + `pack_propagate(False)`」而不用 `Text(height=N)`：
+        `Text` 的 `height` 是**字符行数**，实际占位还要叠加 `spacing3` 与内边距，
+        实测 8 行会占 258px（上限 212），越限越多；定高容器直接按像素裁，
+        上限就是上限，不会随字体/主题漂。
+
+        按钮在 `_build` 里已经先 `pack(side="bottom")` 占位，这里再怎么长也顶不掉它。
+        """
+        p = self.app.px
+        pal = self._pal()
+        box = tk.Frame(self.body, bg=pal["surface2"], highlightthickness=1,
+                       highlightbackground=pal["hair"])
+        box.pack(fill="x", pady=(p(6), p(4)))
+        inner = tk.Frame(box, bg=pal["surface2"])
+        inner.pack(fill="both", expand=True, padx=(p(12), p(4)), pady=p(9))
+        # viewport 是真正的定高盒子：高度由 _fit_note_height 按像素算好后写进来
+        viewport = tk.Frame(inner, bg=pal["surface2"], height=p(60))
+        viewport.pack(side="left", fill="both", expand=True)
+        viewport.pack_propagate(False)
+        txt = tk.Text(viewport, bg=pal["surface2"], fg=pal["text"], bd=0,
+                      highlightthickness=0, relief="flat", wrap="word",
+                      font=self.app.f_ui_s, cursor="arrow", height=1,
+                      padx=0, pady=0, spacing1=0, spacing3=p(3))
+        txt.pack(fill="both", expand=True)
+        txt.insert("1.0", notes)
+        txt.configure(state="disabled")
+        bar = None
+        try:
+            bar = self.app._thinbar(inner, command=txt.yview, orient="vertical",
+                                    surface=pal["surface2"], grow=False, height=1)
+            bar.pack(side="right", fill="y", padx=(p(2), 0))
+            txt.configure(yscrollcommand=bar.set)
+        except Exception:
+            # 工厂不在（老版本 app / 单测桩）时至少保证能滚，不阻断弹窗
+            bar = None
+        # 滚轮：App 的全局派发器认 `_gw_handler`，只给可滚区挂标记
+        def _wheel(e):
+            if not txt.winfo_exists():
+                return "break"
+            step = -1 * (e.delta // 120) if getattr(e, "delta", 0) else (
+                1 if getattr(e, "num", 0) == 5 else -1)
+            txt.yview_scroll(step, "units")
+            return "break"
+        txt._gw_handler = _wheel
+        txt.bind("<MouseWheel>", _wheel, add="+")
+        txt.bind("<Button-4>", _wheel, add="+")
+        txt.bind("<Button-5>", _wheel, add="+")
+        self._note_txt = txt
+        self._note_box = viewport
+        self._note_bar = bar
+        # 高度自适应失败不该阻断弹窗（说明能滚就行），但**不能静默**：
+        # 这里原来写 `except Exception: pass`，而它正好吞掉了「桩对象没有 win」
+        # 这类错误——表现是说明区永远停在初始的 60px，内容被裁，
+        # 而没有任何日志。补一条 warn，出问题时至少能在日志里看到。
+        try:
+            self.win.update_idletasks()
+            self._fit_note_height(txt)
+        except Exception as exc:
+            try:
+                app = self.app
+                log = getattr(app, "log", None)
+                if callable(log):
+                    log("更新说明区高度自适应失败（内容仍可滚动）：%s: %s"
+                        % (type(exc).__name__, exc), "dim")
+            except Exception:
+                pass
+
+    def _fit_note_height(self, txt):
+        """把说明区高度收到「内容实际高度」，上限 `_note_max_h()`（像素）。
+
+        `count("1.0", "end", "displaylines")` 拿的是**视觉行数**（已折行），
+        不是逻辑行数——原来按逻辑行截断的毛病就在这个区别上。
+        """
+        view = getattr(self, "_note_box", None)
+        try:
+            lines = txt.count("1.0", "end", "displaylines")
+        except Exception:
+            lines = None
+        if not lines:
+            lines = len(str(txt.get("1.0", "end-1c")).splitlines()) or 1
+        rows = max(1, int(lines[0] if isinstance(lines, (list, tuple)) else lines))
+        try:
+            line_h = int(txt.tk.call("font", "metrics",
+                                     str(txt.cget("font")), "-linespace"))
+        except Exception:
+            line_h = self.app.px(20)
+        gap = self.app.px(3)                       # 与 spacing3 保持一致
+        need = rows * (max(1, int(line_h)) + gap)
+        cap = self._note_max_h()
+        want = max(self.app.px(24), min(need + self.app.px(4), cap))
+        if view is not None:
+            try:
+                view.configure(height=want)
+            except Exception:
+                pass
+        txt.yview_moveto(0.0)
 
     # ------------------------------------------------------------------ 进度条
     def _draw_bar(self):
@@ -252,13 +487,23 @@ class UpdateDialog:
             self._anim_job = None
 
     # ------------------------------------------------------------------ 各状态
-    def show_checking(self):
-        p = self.app.px
-        self._build("软件更新", "正在检查更新",
-                    desc="正在连接更新源，核对版本与签名，请稍候。",
-                    meta="当前版本 v%s" % CFG.APP_VERSION,
-                    progress_kind="indeterminate",
-                    buttons=[("取消", self.close, "text")])
+    def show_checking(self, forced=False):
+        """检查中。强制态（或 `forced=True`）不给任何按钮，检查完才能继续。"""
+        forced = bool(forced or self.mgr.is_mandatory())
+        if forced:
+            self._build("", "正在检查更新",
+                        desc="当前版本低于最低支持版本，正在获取必须安装的更新。"
+                             "检查完成前不能继续使用旧版本。",
+                        meta="当前版本 v%s" % CFG.APP_VERSION,
+                        progress_kind="indeterminate", buttons=[])
+        else:
+            # T03：kicker 去掉——窗口标题已经是「软件更新」，标题「正在检查更新」，
+            # 再来一行「软件更新」就是第三次重复；desc 里的「核对签名」偏技术，改人话。
+            self._build("", "正在检查更新",
+                        desc="正在连接更新源并核对版本，请稍候。",
+                        meta="当前版本 v%s" % CFG.APP_VERSION,
+                        progress_kind="indeterminate",
+                        buttons=[("取消", self.close, "text")])
         self._set_pct("")
 
     def _set_pct(self, text):
@@ -269,60 +514,81 @@ class UpdateDialog:
                 pass
 
     def show_no_source(self):
-        # 迭代11：客户端不允许设置更新源，无源只能是构建时没配（或管理员环境变量被清空）
-        self._build("软件更新", "还没有配置更新源",
-                    desc="当前版本未内置更新源，客户端也不提供更新设置。"
-                         "请联系管理员在打包配置里填写更新清单地址"
-                         "（https 链接，或可信内网共享目录 / 本地目录）后再试。",
+        # T05：这段原来是写给「打包的人」看的（客户端 / 打包配置 / https 链接 /
+        # 内网共享目录），最终用户既看不懂也做不了。用户口径只留「找管理员要安装包」，
+        # 构建排障细节下沉到日志（下面的 log 调用由 UpdateManager 记一条）。
+        self._build("", "还没有配置更新源",
+                    desc="当前安装包未配置更新地址，暂时无法检查更新。"
+                         "请联系管理员获取新版安装包。",
                     meta="当前版本 v%s" % CFG.APP_VERSION,
                     buttons=[("关闭", self.close, "primary")])
+        try:
+            self.mgr.log("更新源未配置：请检查打包时的更新清单地址"
+                         "（https 链接，或可信内网共享目录 / 本地目录）", "warn")
+        except Exception:
+            pass
 
     def show_up_to_date(self, latest=""):
-        detail = "当前版本 v%s，已是最新版本。" % CFG.APP_VERSION
+        # T04：标题已经说了「已是最新版本」，desc 不再重复结论；
+        # 关闭动作与其余弹窗统一叫「关闭」（原来叫「知道了」）。
+        detail = "当前版本 v%s。" % CFG.APP_VERSION
         if latest and latest != CFG.APP_VERSION:
             detail += " 更新源最新为 v%s。" % latest
-        self._build("软件更新", "当前已是最新版本",
+        self._build("", "当前已是最新版本",
                     desc=detail,
                     meta="检查时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S"),
-                    buttons=[("知道了", self.close, "primary")])
+                    buttons=[("关闭", self.close, "primary")])
 
     def show_available(self, manifest):
         cur = CFG.APP_VERSION
         new = manifest.get("version", "")
+        # T09/T10：不再按 6 逻辑行截断加「…」，全量交给可滚动说明区
         notes = _format_notes(manifest.get("notes"))
-        # 固定 700×460 弹窗：说明最多展示 6 条，再多截断，避免把底部按钮顶掉
-        lines = notes.splitlines()
-        if len(lines) > 6:
-            notes = "\n".join(lines[:6]) + "\n…"
         size = manifest.get("size")
         meta_bits = []
         if size:
             meta_bits.append("更新包 %s" % _fmt_bytes(size))
-        mandatory = bool(manifest.get("mandatory"))
-        btns = [("立即更新", self.mgr.install, "primary")]
-        if not mandatory:
-            btns.append(("稍后再说", self.close, "secondary"))
-        btns.append(("取消", self.close, "text"))
-        desc = "当前 v%s  →  新版本 v%s" % (cur, new)
+        mandatory = bool(manifest.get("mandatory")) or bool(self.mgr.required_min_version())
+        req = self.mgr.required_min_version()
         if mandatory:
-            desc += "\n这是一个必须安装的更新，更新完成后程序会自动重启。"
-        elif not _is_frozen():
-            desc += "\n（当前以源码方式运行：可检查与下载，自动替换请在打包后的 EXE 中执行）"
-        # 迭代13：去掉顶部「发现新版本」小标签、底部「来源 / 当前版本」信息行，
-        # 更新日志按条换行展示（标题与版本对比已说明来源为更新源，不再重复）。
+            # F0 / T01：强制态只留「立即更新」和「退出程序」，不出现稍后/取消
+            btns = [("立即更新", self.mgr.install, "primary"),
+                    ("退出程序", self.mgr.quit_app, "text")]
+        else:
+            # T02：普通更新只留一个退出动作，删掉与「稍后再说」等价的「取消」
+            btns = [("立即更新", self.mgr.install, "primary"),
+                    ("稍后再说", self.close, "text")]
+        desc = "当前 v%s  →  v%s" % (cur, new)
+        if mandatory:
+            low = req or new
+            desc += ("\n当前版本低于最低支持版本 v%s，必须更新后才能继续使用，"
+                     "完成后将自动重启。" % low)
+        if not _is_frozen():
+            desc += "\n（源码模式仅支持下载，自动安装请使用打包后的 EXE。）"
         self._build("", "发现新版本 v%s" % new, desc=desc, notes=notes,
                     meta="  ·  ".join(meta_bits), buttons=btns, mandatory=mandatory)
 
     def show_blocked(self, reason):
-        self._build("软件更新", "现在还不能更新",
-                    desc=reason,
-                    meta="当前版本 v%s" % CFG.APP_VERSION,
-                    buttons=[("知道了", self.close, "primary")])
+        """`_update_guard` 拦截：强制态下不许「知道了」了事，只能先导出或退出。"""
+        if self.mgr.is_mandatory():
+            self._build("", "请先导出未完成的稿件",
+                        desc="%s\n\n强制更新会重启程序并清空当前列表，"
+                             "为避免丢失已排版未导出的稿件，请先返回导出；"
+                             "导出后重新启动程序会再次进入强制更新。" % reason,
+                        meta="当前版本 v%s，低于最低支持版本 v%s。" % (
+                            CFG.APP_VERSION, self.mgr.required_min_version() or "?"),
+                        buttons=[("返回导出稿件", self.mgr.defer_update_for_export, "primary"),
+                                 ("退出程序", self.mgr.quit_app, "text")])
+        else:
+            self._build("", "现在还不能更新",
+                        desc=reason,
+                        meta="当前版本 v%s" % CFG.APP_VERSION,
+                        buttons=[("知道了", self.close, "primary")])
 
     def show_progress(self, stage, done=0, total=0):
         if stage == "checking":
             self._stage = "checking"
-            self.show_checking()
+            self.show_checking(forced=self.mgr.is_mandatory())
             return
         if stage == self._stage and self._canvas is not None:
             if stage == "downloading":
@@ -337,8 +603,9 @@ class UpdateDialog:
         self._stage = stage
         self._prog = (done, total)
         if stage == "downloading":
-            self._build("正在更新", "正在下载更新…",
-                        desc="下载完成后会自动校验 SHA256、解压并准备替换。",
+            # 强制态也允许「取消下载」，取消后回到强制提示（不释放主界面）
+            self._build("", "正在下载更新…",
+                        desc="下载完成后会自动校验文件并安装。",
                         meta="当前版本 v%s  →  v%s" % (
                             CFG.APP_VERSION, self.mgr.new_version()),
                         progress_kind="determinate",
@@ -351,41 +618,60 @@ class UpdateDialog:
             else:
                 self._set_pct("准备下载…")
         elif stage == "verifying":
-            self._build("正在更新", "正在校验更新包…",
-                        desc="核对 SHA256 与文件完整性，请勿关闭程序。",
+            self._build("", "正在校验更新包…",
+                        desc="正在校验文件完整性，请勿关闭程序。",
                         progress_kind="indeterminate",
                         buttons=[])
         elif stage == "extracting":
-            self._build("正在更新", "正在解压更新包…",
-                        desc="正在展开新版本文件，请勿关闭程序。",
+            self._build("", "正在解压更新包…",
+                        desc="正在准备新版本文件，请勿关闭程序。",
                         progress_kind="indeterminate",
                         buttons=[])
         elif stage == "installing":
-            self._build("正在更新", "正在准备替换…",
-                        desc="即将关闭程序、替换文件并自动重新启动。",
+            self._build("", "正在安装更新…",
+                        desc="即将重启并完成安装，请稍候。",
                         progress_kind="indeterminate",
                         buttons=[])
         elif stage == "restarting":
-            self._build("正在更新", "更新已就绪，即将重启",
-                        desc="程序会关闭，替换完成后自动重新启动，请稍候。",
+            self._build("", "更新已就绪，即将重启",
+                        desc="程序将自动重启并完成安装。",
                         progress_kind="indeterminate",
                         buttons=[])
 
     def show_failed(self, msg, retry=True):
+        """失败态：强制更新下只有「重试」和「退出程序」，没有关闭出口。"""
+        mandatory = bool(self.mgr.is_mandatory())
         btns = []
         if retry:
             btns.append(("重试", self.mgr.retry, "primary"))
+        if mandatory:
+            btns.append(("退出程序", self.mgr.quit_app, "text"))
+            self._build("", "更新没有完成",
+                        desc=str(msg or "发生了未知错误。") +
+                             "\n\n当前版本低于最低支持版本 v%s，"
+                             "更新完成前不能继续使用旧版本。" % (
+                                 self.mgr.required_min_version() or "?"),
+                        meta="当前版本 v%s，现有程序与数据未改动。" % CFG.APP_VERSION,
+                        buttons=btns, danger=True, mandatory=True)
+            return
         btns.append(("关闭", self.close, "text" if retry else "primary"))
-        self._build("软件更新", "更新没有完成",
+        self._build("", "更新没有完成",
                     desc=str(msg or "发生了未知错误。"),
-                    meta="当前版本仍是 v%s，未改动现有程序与数据。" % CFG.APP_VERSION,
-                    buttons=btns, danger=True)
+                    meta="当前版本 v%s，现有程序与数据未改动。" % CFG.APP_VERSION,
+                    buttons=btns, danger=True, mandatory=False)
 
     def show_cancelled(self):
-        self._build("软件更新", "已取消更新",
-                    desc="已停止下载并清理未完成的临时文件，当前版本未改动。",
-                    meta="当前版本 v%s" % CFG.APP_VERSION,
-                    buttons=[("重新检查", self.mgr.retry, "primary"),
+        """取消下载：强制态回到强制提示，普通态给重新检查。"""
+        if self.mgr.is_mandatory():
+            if self.mgr._manifest:
+                self.show_available(self.mgr._manifest)
+            else:
+                self.show_failed("已取消下载。", retry=True)
+            return
+        self._build("", "已取消更新",
+                    desc="未完成的临时文件已清理。",
+                    meta="当前版本 v%s，程序与数据未改动。" % CFG.APP_VERSION,
+                    buttons=[("再次检查", self.mgr.retry, "primary"),
                              ("关闭", self.close, "text")])
 
 
@@ -415,6 +701,183 @@ class UpdateManager:
         self._last_action = "check"
         self._last_progress_at = 0.0
         self._shutting = False
+        self._required = ""
+
+    # ------------------------------------------------------------ F0 强制更新
+    def required_min_version(self):
+        """已知的最低版本要求（缓存）。当前版本已满足时顺手清缓存并返回空。
+
+        文件缺失 / 损坏 / 读取异常一律当「无缓存」处理并记日志——
+        绝不让一个坏掉的缓存文件把用户永久锁在强制态。
+        """
+        path = _required_file()
+        if not path:
+            return ""
+        try:
+            if not os.path.isfile(path):
+                self._required = ""
+                return ""
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as ex:
+            self.log("最低版本要求缓存读取失败（按无缓存处理）：%s" % ex, "warn")
+            self._required = ""
+            return ""
+        if not isinstance(data, dict):
+            self.log("最低版本要求缓存格式不对（按无缓存处理）", "warn")
+            self._required = ""
+            return ""
+        try:
+            schema = int(data.get("schema_version") or 0)
+        except Exception:
+            schema = 0
+        if schema != _REQUIRED_SCHEMA:
+            self.log("最低版本要求缓存版本不识（%s，按无缓存处理）" % schema, "warn")
+            self._required = ""
+            return ""
+        ver = _valid_version(data.get("min_version"))
+        if not ver:
+            self.log("最低版本要求缓存里的版本号非法（按无缓存处理）", "warn")
+            self._required = ""
+            return ""
+        if not _version_lt(CFG.APP_VERSION, ver):
+            # 已经追平或超过要求：缓存自动失效
+            self._clear_required()
+            return ""
+        self._required = ver
+        return ver
+
+    def is_mandatory(self):
+        """所有弹窗/关闭/启动分支统一用这个判定是否为强制更新。"""
+        if self._manifest and self._manifest.get("mandatory"):
+            return True
+        return bool(self.required_min_version())
+
+    def _save_required(self, min_version, source_version=""):
+        """原子写入最低版本要求（临时文件 + os.replace，断电不留半截）。"""
+        ver = _valid_version(min_version)
+        if not ver:
+            return False
+        path = _required_file()
+        if not path:
+            return False
+        data = {
+            "schema_version": _REQUIRED_SCHEMA,
+            "min_version": ver,
+            "source_version": _valid_version(source_version) or ver,
+            "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        tmp = path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except Exception as ex:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
+            self.log("最低版本要求写入失败：%s" % ex, "warn")
+            return False
+        self._required = ver
+        return True
+
+    def _clear_required(self):
+        """清除缓存（不存在忽略）；失败只记日志，不阻塞业务。"""
+        self._required = ""
+        path = _required_file()
+        if not path:
+            return
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+                self.log("已清除最低版本要求缓存（当前版本已满足）", "dim")
+        except Exception as ex:
+            self.log("最低版本要求缓存清除失败：%s" % ex, "warn")
+
+    def _remember_manifest_mandatory(self, manifest):
+        """把清单里的强制要求落盘；清单撤销强制且已满足时清盘。
+
+        `min_version` 缺省时用 `version` 兜底——`app_updater` 把「低于
+        min_version」归一成 `mandatory=True` 时不保证回填 `min_version`。
+        """
+        if not isinstance(manifest, dict):
+            return
+        if manifest.get("mandatory"):
+            target = (_valid_version(manifest.get("min_version"))
+                      or _valid_version(manifest.get("version")))
+            if target and _version_lt(CFG.APP_VERSION, target):
+                if self._save_required(target, manifest.get("version")):
+                    self.log("已记录最低版本要求 v%s（断网/重启后仍会拦截）" % target, "dim")
+                return
+            if target:
+                # 要求已被当前版本满足（清单过期），不必留缓存
+                self._clear_required()
+            return
+        # 非强制清单：先看远端这次怎么说，再决定缓存留不留。
+        #
+        # 2026-12-24 修：原来只看「当前版本是否满足**缓存值**」，于是出现
+        # 「厂商已撤销强制要求、用户却永久锁死」——
+        #   · 旧的强制清单把 min_version=99.0.0 落了盘；
+        #   · 厂商后来发一份普通清单（min_version=4.0.0，本机 4.1.9 已满足）；
+        #   · 这里 `req=99.0.0` 而 `4.1.9 < 99.0.0` 仍成立 → 缓存不清；
+        #   · 结果：明明远端已不强制，界面却继续显示「强制更新 v99.0.0」，
+        #     按钮只剩「立即更新 / 退出程序」，用户没有任何出路。
+        # 实测就是这么复现的（见 _中间产物/03-测试临时输出/f0_exe/shots/）。
+        #
+        # 正确口径：**清单是权威**。它这次声明的要求若已被当前版本满足
+        # （或压根没声明），说明强制已撤销，缓存必须让位。
+        # 只有一种情况要保缓存：清单声明的要求**仍未满足**——那种时候
+        # `app_updater` 会把 `mandatory` 归一成 True，本来就进不到这个分支；
+        # 万一它没归一，这里也不该替用户撤销，留着更安全（防断网绕过）。
+        declared = (_valid_version(manifest.get("min_version"))
+                    or _valid_version(manifest.get("version")))
+        if declared and _version_lt(CFG.APP_VERSION, declared):
+            self._save_required(declared, manifest.get("version"))
+            return
+        self._clear_required()
+
+    def _show_required_failure(self, msg):
+        """强制态下的失败：只给「重试」「退出程序」，不得放行主界面。"""
+        self._ensure_dialog()
+        if self.dialog:
+            self.dialog.show_failed(msg, retry=True)
+
+    def quit_app(self):
+        """「退出程序」：干净退出，且绝不写入任何「跳过/忽略更新」状态。"""
+        self.log("用户选择退出程序（未满足最低版本要求）", "warn")
+        try:
+            self.shutdown()
+        except Exception:
+            pass
+        for name in ("save_settings", "stop_polling"):
+            fn = getattr(self.app, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def defer_update_for_export(self):
+        """有未导出稿件：先让用户回去导出，重启后再次进入强制流程。"""
+        self.log("强制更新被未导出稿件拦下：先返回导出，导出后重启会再次要求更新", "warn")
+        try:
+            if self.dialog is not None:
+                self.dialog.close()
+        except Exception:
+            pass
+        try:
+            self.notify("请先导出未完成的稿件；导出完成后重新启动程序会继续强制更新。", "warn")
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ 配置
     # 迭代11：更新不允许在客户端设置。源 / 间隔 / 是否自动检查全部只读
@@ -485,6 +948,12 @@ class UpdateManager:
         """主窗建好后调用：读取上一轮替换结果 + 清理残留，并安排自动检查。"""
         try:
             self._ensure_poll()
+            # F0 启动门禁：缓存里还有未满足的最低版本要求时，主窗口一出现就被
+            # 不可取消的模态窗抓住，连「等 1.6 秒再检查」的窗口都不给。
+            if self.required_min_version():
+                self._ensure_dialog()
+                if self.dialog:
+                    self.dialog.show_checking(forced=True)
             self.root.after(1200, self._startup_async)
         except Exception:
             pass
@@ -527,10 +996,17 @@ class UpdateManager:
         # 迭代13：每次都强制联网核对一次（不受上次检查 24h 节流影响）——
         # 更新刚完成时状态文件里的 last_check 是刚才那次检查，旧版本重启后被节流，
         # 表现为「启动时没有自动检查更新」。
+        # F0：即使 AUTO_UPDATE=False，只要缓存里还有未满足的最低版本要求，也必须核对。
         try:
-            if self.auto_enabled() and self.sources():
-                self._startup_check_pending = True
-                self._auto_job = self.root.after(1600, self._auto_tick)
+            req = self.required_min_version()
+            if self.sources():
+                if req or self.auto_enabled():
+                    self._startup_check_pending = True
+                    self._auto_job = self.root.after(1600, self._auto_tick)
+            elif req:
+                self._show_required_failure(
+                    "当前版本低于最低支持版本 v%s，但没有可用的更新源。\n"
+                    "请联系管理员获取新版安装包，或检查网络后重试。" % req)
         except Exception:
             pass
 
@@ -538,13 +1014,19 @@ class UpdateManager:
         self._auto_job = None
         if self._shutting:
             return
-        if not self.auto_enabled():
-            return
-        if not self.sources():
-            return
         force = self._startup_check_pending
         self._startup_check_pending = False
-        self.check(manual=False, force=force)
+        req = self.required_min_version()
+        if not self.sources():
+            if req:
+                self._show_required_failure(
+                    "当前版本低于最低支持版本 v%s，但没有可用的更新源。\n"
+                    "请联系管理员获取新版安装包，或检查网络后重试。" % req)
+            return
+        # 首次启动核对（force）和「有未满足要求」都不受 AUTO_UPDATE=False 影响
+        if not force and not req and not self.auto_enabled():
+            return
+        self.check(manual=False, force=force, bypass_auto=bool(force or req))
 
     def _schedule_auto_next(self):
         try:
@@ -613,10 +1095,12 @@ class UpdateManager:
                 pass
         return self.dialog
 
-    def check(self, manual=False, force=None):
+    def check(self, manual=False, force=None, bypass_auto=False):
         """检查更新。manual=True 一定弹窗；自动检查仅在有新版时弹窗。
 
         force=True 跳过 check_interval 节流（启动后的首次自动检查用，迭代13）。
+        bypass_auto=True 时不受 AUTO_UPDATE=False 限制（F0：已确认最低版本要求、
+        或启动首次核对时必须核对，否则强制更新会被一个开关绕过）。
         """
         if self._shutting:
             return
@@ -630,23 +1114,31 @@ class UpdateManager:
                     self.dialog.show_progress(self.state, *self.dialog._prog)
                 else:
                     # 后台正在检查：同一时刻只有这一个流程，手工点只看当前进度
-                    self.dialog.show_checking()
+                    self.dialog.show_checking(forced=self.is_mandatory())
             return
         urls = self.sources()
         if manual:
             self._ensure_dialog()
-            self.dialog.show_checking()
+            self.dialog.show_checking(forced=self.is_mandatory())
         if not urls:
             if manual and self.dialog:
                 self.dialog.show_no_source()
+            elif self.is_mandatory():
+                self._show_required_failure(
+                    "当前版本低于最低支持版本 v%s，但没有可用的更新源。\n"
+                    "请联系管理员获取新版安装包，或检查网络后重试。"
+                    % (self.required_min_version() or "?"))
             return
-        if not manual and not self.auto_enabled():
+        if not manual and not bypass_auto and not self.auto_enabled():
             return
         try:
             upd = self._make_updater()
         except Exception as ex:
             self.log("更新配置有误：%s" % ex, "err")
-            if manual and self.dialog:
+            if self.is_mandatory():
+                self._show_required_failure("更新配置有误，无法完成必须安装的更新：%s\n"
+                                            "请联系管理员获取新版安装包。" % ex)
+            elif manual and self.dialog:
                 self.dialog.show_failed("更新源配置有误：%s" % ex, retry=False)
             return
         self.busy = True
@@ -677,12 +1169,17 @@ class UpdateManager:
         if manifest:
             self._manifest = manifest
             self.state = "available"
+            # F0：先把「必须装到哪个版本」落盘，再弹窗——即使这一刻断网/被杀进程，
+            # 下次启动照样拦人。
+            self._remember_manifest_mandatory(manifest)
             self._ensure_dialog()
             self.dialog.show_available(manifest)
             self.log("发现新版本 v%s" % manifest.get("version"), "ok")
             return
         st = status.get("status", "failed")
         if st == "up_to_date":
+            # 权威检查确认已最新：强制缓存该清了
+            self._clear_required()
             self.log("检查更新：当前已是最新版本 v%s" % CFG.APP_VERSION, "dim")
             if manual:
                 self._ensure_dialog()
@@ -690,12 +1187,25 @@ class UpdateManager:
             else:
                 self._schedule_auto_next()
             return
+        req = self.required_min_version()
         if not manual and st in ("throttled", "backoff", "not_checked"):
-            # 距上次检查还没到间隔（或刚失败在退避）：静默跳过，不算失败
+            # 距上次检查还没到间隔（或刚失败在退避）：静默跳过，不算失败。
+            # F0：但如果缓存里有未满足的最低版本要求，就不能静默放行。
+            if req:
+                self._show_required_failure(
+                    "当前版本低于最低支持版本 v%s，暂时无法从更新源确认最新版本。\n"
+                    "请检查网络后重试，或联系管理员获取新版安装包。" % req)
+                return
             self._schedule_auto_next()
             return
         reason = status.get("reason") or "所有更新源都不可用"
         self.log("检查更新失败：%s" % reason, "warn" if not manual else "err")
+        if req:
+            self._show_required_failure(
+                "当前版本低于最低支持版本 v%s，检查更新失败：%s\n\n"
+                "请检查网络或更新源后重试，或联系管理员获取新版安装包。"
+                % (req, reason))
+            return
         if manual:
             self._ensure_dialog()
             self.dialog.show_failed("检查更新失败：%s\n\n请检查网络或更新源地址后重试。" % reason,

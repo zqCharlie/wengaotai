@@ -13,6 +13,7 @@ gw_engine → gw_docx，反过来不行（`回归\test_layers.py` 会盯着）�
 import math
 import os
 import re
+import shutil
 import tempfile
 
 from docx.shared import Mm, Pt, RGBColor
@@ -22,6 +23,7 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
 from wengao.infra import gw_config as CFG
+from wengao.infra import gw_atomic as ATOMIC
 from wengao.doc.gw_parse import RE_WENHAO, ORG_WORDS, inline_h2_cut, is_header_part
 from wengao.doc import gw_layout as LAYOUT
 
@@ -50,20 +52,37 @@ STEM_CANON = {
 
 # ---------------------------------------------------------------- 字体探测
 
+# O17：进程内字体缓存。`None` 表示「还没扫过」；`(None, None)` 表示「扫过但
+# 本机不知道」（非 Windows 或注册表读不动）——两者语义不同，不能混。
+_FONT_CACHE = None
+_FONT_SCANS = 0
 
-def installed_fonts():
+
+def installed_fonts(force=False):
     """本机装了哪些字。
 
     返回值是 (names, stems)。**非 Windows 或探测失败时返回 (None, None)**，
     表示"不知道"，而不是"一款都没有"。曾经这里返回空集合，下游 pick_font 把
     空集合当成"全都没装、那就用第一款"，界面于是把标准字体名当成"已装"，
     在缺字的机器上谎报"字体与国标一致"——这条是按 P0 修的，别再改回空集合。
+
+    O17：每次调用都枚举 HKLM/HKCU 两个注册表键，而 `main.py` / `gw_check` /
+    `gw_diag` / `gw_engine` 会在多处重复调它——打开一次软件能扫十几次。
+    现在按进程缓存，`force=True` 或 `refresh_fonts()` 才重扫。
+    **缓存的是「本次进程看到的字体」，不是永久真相**：用户装完字体点「刷新」
+    或设置页刷新时会调 `refresh_fonts()`，所以不会出现「装了还是说没装」。
     """
+    global _FONT_CACHE, _FONT_SCANS
+    if not force and _FONT_CACHE is not None:
+        return _FONT_CACHE
     names, stems = set(), set()
     try:
         import winreg
     except ImportError:
-        return None, None
+        # 非 Windows：把「不知道」也缓存起来，避免每次都走异常分支
+        _FONT_CACHE = (None, None)
+        _FONT_SCANS += 1
+        return _FONT_CACHE
     key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
     for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
         try:
@@ -81,9 +100,22 @@ def installed_fonts():
                     stems.add(fn)
         except OSError:
             continue
-    if not names:
-        return None, None
-    return names, stems
+    got = (None, None) if not names else (names, stems)
+    _FONT_CACHE = got
+    _FONT_SCANS += 1
+    return got
+
+
+def refresh_fonts():
+    """丢掉字体缓存并立刻重扫。字体装完、手动「刷新字体」时调它。"""
+    global _FONT_CACHE
+    _FONT_CACHE = None
+    return installed_fonts(force=True)
+
+
+def font_cache_state():
+    """给诊断/测试看：(是否已缓存, 真正扫过的次数)。"""
+    return (_FONT_CACHE is not None, _FONT_SCANS)
 
 
 def pick_font(cands, fonts):
@@ -1461,6 +1493,64 @@ def _office_app(kind):
     return app
 
 
+def _release_app(app):
+    """关掉 Office 实例，**并确认它真的退出了**。
+
+    为什么不能只写 `app.Quit()`：WPS 的 Quit 经常「返回成功但进程不退」，
+    有时干脆抛异常。原来三处调用都是 `try: app.Quit() except: pass`，
+    异常被吞、进程留下。实测一次性能基准跑下来会攒下 10 个 wps 进程 +
+    1 个 et 进程，15.6G 内存只剩 1.25G，随后 200 页排版从 5.9s 涨到 10.7s
+    （×1.8），被性能门禁判成「真回退」——而代码一行没改。
+    这台机器上「排 200 页变慢」的真凶就是它，不是算法。
+
+    顺序：先正常 Quit → 等一小会儿 → 还在就按 PID 强杀。
+    拿不到 PID 时（WPS 有时不暴露）尽力而为，不抛——释放失败不该让
+    已经写好的成品变成失败。
+    """
+    pid = None
+    try:
+        # WPS/Word 都支持通过 HWND 反查进程；取不到就算了
+        hwnd = int(app.Hwnd or 0)
+        if hwnd:
+            import win32process
+            import win32gui
+            _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    except Exception:
+        pid = None
+
+    try:
+        app.Quit()
+    except Exception:
+        pass
+
+    if not pid:
+        return
+    # Quit 之后给 Office 一点时间自己走完（它要落盘、注销 COM 注册）
+    import time as _t
+    for _ in range(20):                      # 最多等 2 秒
+        if not _pid_alive(pid):
+            return
+        _t.sleep(0.1)
+    try:
+        import subprocess
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"],
+                       capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
+def _pid_alive(pid):
+    """这个 PID 还在不在。查不到（权限/已退出）一律当「不在」。"""
+    try:
+        import subprocess
+        r = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"],
+                           capture_output=True, timeout=5)
+        out = (r.stdout or b"").decode("utf-8", "replace")
+        return str(pid) in out
+    except Exception:
+        return False
+
+
 def export_pdf_checked(docx_path, pdf_path, engine="auto", log=print):
     """导 PDF，顺手回读一遍字体嵌入。
 
@@ -1541,26 +1631,29 @@ def convert_to_docx(src, out_dir, log=print, engine="auto"):
         log("  已转换格式：%s → docx（用 %s）" % (ext, "WPS" if kind == "wps" else "Word"))
         return target
     finally:
-        try:
-            app.Quit()
-        except Exception:
-            pass
+        _release_app(app)
 
 
 def export_pdf(docx_path, pdf_path, engine="auto"):
-    """导 PDF：Word 与 WPS 都行，engine 可指定 auto/word/wps"""
+    """导 PDF：Word 与 WPS 都行，engine 可指定 auto/word/wps
+
+    O12：Office 直接写 pdf_path 时如果中途崩，会留下一个打不开的半截 PDF，
+    而同名旧版本已被覆盖。这里让它写同目录临时文件，回读 `%PDF-` 头与
+    `%%EOF` 尾都齐了再换名上去。
+    """
     kind = office_engine(engine)
     if not kind:
         raise EngineError("NO_OFFICE", "导出 PDF 需要 Word 或 WPS，本机都没装。",
                           ERR_HINTS["NO_OFFICE"])
     app = _office_app(kind)
+    tmp_pdf = ATOMIC.part_path(pdf_path)
     try:
         try:
             doc = app.Documents.Open(os.path.abspath(docx_path), False, True)
         except Exception as exc:
             raise _com_reason(exc, "打开排版结果失败")
         try:
-            _save_as(doc, os.path.abspath(pdf_path), 17)  # wdFormatPDF
+            _save_as(doc, os.path.abspath(tmp_pdf), 17)  # wdFormatPDF
             doc.Close(0)
         except Exception as exc:
             try:
@@ -1571,10 +1664,53 @@ def export_pdf(docx_path, pdf_path, engine="auto"):
                 raise exc
             raise _com_reason(exc, "导出 PDF 失败")
     finally:
+        _release_app(app)
+    try:
+        ATOMIC.verify(tmp_pdf, ATOMIC.KIND_PDF)
+        ATOMIC.replace_file(tmp_pdf, pdf_path)
+    except ATOMIC.AtomicError as exc:
+        raise EngineError(exc.code, exc.message, exc.hint or ERR_HINTS.get(exc.code, ""))
+    finally:
         try:
-            app.Quit()
-        except Exception:
+            if os.path.exists(tmp_pdf):
+                os.remove(tmp_pdf)
+        except OSError:
             pass
+
+
+def _drop(path):
+    """删掉临时副本；删不掉也只是留个 .gwpart，启动清理会收走。"""
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def save_docx(doc, dst):
+    """把 `doc` 原子写到 `dst`（O12）。
+
+    「往 docx 里写」本来就归写入层管，所以这一步放在这里而不是引擎里：
+    引擎只说「保存」，怎么写、怎么写坏不留痕是写入层的事。
+
+    失败一律翻成 `EngineError`，错误码沿用引擎那套（LOCKED / PERMISSION / VERIFY），
+    界面与 CLI 的提示不用改。
+    """
+    try:
+        with ATOMIC.atomic_output(dst, ATOMIC.KIND_DOCX) as tmp:
+            doc.save(tmp)
+    except ATOMIC.AtomicError as exc:
+        raise EngineError(exc.code, exc.message, exc.hint or ERR_HINTS.get(exc.code, ""))
+    except PermissionError:
+        if not dir_writable(os.path.dirname(dst)):     # 目录只读：说换目录，别说被 Word 占着
+            raise EngineError("PERMISSION", "存不进去，输出目录不可写：%s"
+                              % os.path.dirname(dst), ERR_HINTS["PERMISSION"])
+        raise EngineError("LOCKED", "存不进去，输出文件正被占用：%s" % os.path.basename(dst),
+                          ERR_HINTS["LOCKED"])
+    except OSError as exc:
+        raise EngineError("PERMISSION", "写入失败：%s（%s）" % (os.path.basename(dst), exc),
+                          ERR_HINTS["PERMISSION"])
+    return dst
 
 
 def pin_tail(docx_path, count, cfg, log=print, engine="auto"):
@@ -1584,6 +1720,11 @@ def pin_tail(docx_path, count, cfg, log=print, engine="auto"):
     多少高度，这里借 Word / WPS 量一次：读版记末段的纵向位置，把差额加在第一段
     （抄送行）的「段前」上，再复量，最多试几轮。推不下去（会把版记挤到下一页）
     就退回原位，只记日志，不让整单失败。
+
+    O12：Word 的 `Save()` 是**原地覆写**，写到一半崩掉就把刚排好的成品毁了。
+    所以先把成品复制一份同目录临时文件交给 Word 去改，改成功后校验并
+    `os.replace` 换回来；贴不上（Word 判定空间不够）就丢掉临时件，
+    成品保持「已排版但未贴底」的原样，不退回、也不留半截。
     """
     bj = cfg.get("版记") or {}
     if not count or not bj.get("启用") or not bj.get("贴版心", True):
@@ -1599,9 +1740,21 @@ def pin_tail(docx_path, count, cfg, log=print, engine="auto"):
     except EngineError as exc:
         log("  版记：%s，跳过贴底" % exc)
         return False
+    # 在临时副本上做，成品全程不被 Word 打开过
+    work = ATOMIC.part_path(docx_path)
+    applied = False
     try:
         try:
-            doc = app.Documents.Open(os.path.abspath(docx_path), False, False)
+            shutil.copy2(docx_path, work)
+        except OSError as exc:
+            log("  版记：复制临时副本失败（%s），跳过贴底" % exc)
+            return False
+    except Exception:
+        _drop(work)
+        return False
+    try:
+        try:
+            doc = app.Documents.Open(os.path.abspath(work), False, False)
         except Exception as exc:
             log("  版记：打不开排版结果（%s），跳过贴底" % exc)
             return False
@@ -1676,11 +1829,13 @@ def pin_tail(docx_path, count, cfg, log=print, engine="auto"):
                 val = newv
             if moved or abs(cur - target) < 3:
                 doc.Save()
+                applied = True
                 log("  版记：已贴版心下边缘（末条线距底边 %.1f 磅）" % (target - cur))
             else:
+                applied = False
                 log("  版记：末页剩余空间不够，版记按自然位置排在文末")
             doc.Close(0)
-            return True
+            return applied
         except Exception as exc:
             try:
                 doc.Close(0)
@@ -1689,10 +1844,17 @@ def pin_tail(docx_path, count, cfg, log=print, engine="auto"):
             log("  版记：贴底没做成（%s），已按自然位置保存" % exc)
             return False
     finally:
-        try:
-            app.Quit()
-        except Exception:
-            pass
+        _release_app(app)
+        # 只有 Word 真改成功才换回成品；贴不上就丢掉临时件，成品保持原样
+        if applied:
+            try:
+                ATOMIC.verify(work, ATOMIC.KIND_DOCX)
+                ATOMIC.replace_file(work, docx_path)
+            except ATOMIC.AtomicError as exc:
+                log("  版记：改完的成品校验不过（%s），保留未贴底的版本" % exc.message)
+                _drop(work)
+        else:
+            _drop(work)
 
 
 def set_title_lines(p, lines):

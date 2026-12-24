@@ -123,7 +123,11 @@ def main():
     labels = texts(app.ops)
     # 「添加文件」在非单栏是独立按钮；单栏/空列表时入口画在拖放画布上（create_text）
     ok("添加文件动作仍在", callable(getattr(app, "add_files", None)))
-    ok("有更多入口", "更多" in labels, "；".join(labels))
+    # T15：全部「更多」统一带箭头，所以按前缀判，顺带钉住箭头在
+    ok("有更多入口", any(x.startswith("更多") for x in labels), "；".join(labels))
+    ok("更多入口统一带 ▾（T15）",
+       [x for x in labels if x.startswith("更多") and not x.endswith("▾")] == [],
+       "；".join(x for x in labels if x.startswith("更多")))
     ok("没有校验按钮", "校验" not in labels, "；".join(labels))
     ok("没有旧短名「文件夹」「清空」",
        "文件夹" not in labels and "清空" not in labels,

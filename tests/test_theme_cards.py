@@ -39,10 +39,11 @@ def pump(root, ms=400):
 
 
 def mini_colors(card):
-    """迷你预览是卡片里的第一层（一块小画布），底色画在画布第一个图元上。
+    """S04 起主题卡是「迷你界面预览」：卡片第一个子控件是画预览的 Canvas。
 
-    迭代5 起色板用 rounded_rect 画在 Canvas 上（不再给 Frame 画 bg），
-    取色改成读画布第一图元的 fill——读到的才是「这套主题自己的 bg」。
+    预览的第一层是整卡的面（rounded_rect，fill = 这套主题自己的 bg），
+    取它的 fill 读到的才是「这套主题自己的 bg」——
+    旧版取 40×24 色板第一图元，改为预览后同一层的语义没变。
     """
     for ch in card.winfo_children():
         try:
@@ -54,6 +55,30 @@ def mini_colors(card):
                 return ch.cget("bg")
             except Exception:
                 pass
+    return None
+
+
+def mini_canvas(card):
+    """取卡片里画迷你预览的那块 Canvas"""
+    for ch in card.winfo_children():
+        if isinstance(ch, tk.Canvas):
+            return ch
+    return None
+
+
+def sel_outline(card):
+    """选中态描边色（S04 改为画在 Canvas 内的 2px 矩形，不再用 Frame 的 highlight）"""
+    cv = mini_canvas(card)
+    if cv is None:
+        return None
+    for it in cv.find_withtag("gw_sel"):
+        try:
+            if cv.type(it) == "rectangle":
+                w = cv.itemcget(it, "width")
+                if str(w) in ("2", "2.0"):
+                    return cv.itemcget(it, "outline")
+        except Exception:
+            pass
     return None
 
 
@@ -80,7 +105,8 @@ def main():
 
         dark = M.system_prefers_dark()
         wrong = []
-        for key, (card, mark) in cards.items():
+        for key, tup in cards.items():
+            card = tup[0]
             want = T.theme(key, dark)["bg"]
             got = mini_colors(card)
             if got != want:
@@ -88,20 +114,53 @@ def main():
         ok("每张卡画的是自己的配色", not wrong, "；".join(wrong) or "全部一致")
 
         # 并排能比出差别：各套里至少三种不同的底色（跟随系统可能跟某套同色）
-        tints = set(mini_colors(c[0]) for c in cards.values())
+        tints = set(mini_colors(t[0]) for t in cards.values())
         ok("各卡底色不全相同", len(tints) >= 3, "%d 种" % len(tints))
 
+        # S04：卡片是「迷你界面预览」而不是一块色板——图元数量与内容要够
+        thin = []
+        for key, tup in cards.items():
+            cv = mini_canvas(tup[0])
+            n = len(cv.find_all()) if cv is not None else 0
+            if n < 20:
+                thin.append("%s 只有 %d 个图元" % (key, n))
+        ok("每张卡都是完整迷你预览（≥20 个图元：顶栏/侧栏/正文/按钮/勾选）",
+           not thin, "；".join(thin) or "全部达标")
+
+        # 卡上要有这套主题的强调色（主按钮/强调块），不然仍是「只换了底色」
+        no_acc = []
+        for key, tup in cards.items():
+            cv = mini_canvas(tup[0])
+            want = T.theme(key, dark)["accent"]
+            fills = set()
+            for it in cv.find_all() if cv is not None else []:
+                try:
+                    f = cv.itemcget(it, "fill")
+                    if f:
+                        fills.add(f)
+                except Exception:
+                    pass
+            if want not in fills:
+                no_acc.append(key)
+        ok("每张卡都用上了自己那套的强调色", not no_acc, "、".join(no_acc) or "全部一致")
+
         print("\n[2] 选中态")
-        for key, (card, mark) in cards.items():
+        for key, tup in cards.items():
             on = (key == app.theme_key)
-            got = mark.cget("text")
+            got = tup[1].cget("text")
             ok("「%s」对勾%s" % (T.theme(key, dark)["name"], "显示" if on else "不显示"),
                (got == "✓") == on, repr(got))
         on_card = cards[app.theme_key][0]
         off_key = [k for k in cards if k != app.theme_key][0]
-        ok("选中卡描边是印泥红", on_card.cget("highlightbackground") == M.SEAL,
-           on_card.cget("highlightbackground"))
-        ok("未选中卡描边是细线", cards[off_key][0].cget("highlightbackground") == M.LINE)
+        ok("选中卡有 2px 强调描边", sel_outline(on_card) == M.SEAL,
+           str(sel_outline(on_card)))
+        ok("未选中卡没有强调描边", sel_outline(cards[off_key][0]) is None,
+           str(sel_outline(cards[off_key][0])))
+        # 「当前」徽标：三重编码里的形状那一路
+        on_cv = mini_canvas(on_card)
+        has_badge = any(on_cv.itemcget(it, "text") == "当前"
+                        for it in on_cv.find_all() if on_cv.type(it) == "text")
+        ok("选中卡有「当前」徽标（不只靠颜色）", has_badge)
 
         print("\n[3] 选中不改尺寸")
         def box(w):
@@ -139,16 +198,39 @@ def main():
         ok("卡片可获得焦点", card.cget("takefocus") in (1, "1", True), repr(card.cget("takefocus")))
 
         # 真实用户按键时设置窗处于激活态；无人值守跑回归时窗口可能没抢到系统焦点，
-        # 合成 <Escape> 会因顶层窗未激活而被 Tk 丢弃，这里显式先激活窗口
-        try:
-            app.settings_win.focus_force()
-            pump(root, 120)
-        except Exception:
-            pass
+        # 合成 <Escape> 会因顶层窗未激活而被 Tk 丢弃，这里显式先激活窗口。
+        #
+        # **2026-12-24 修：这条断言在跑回归时偶发变红**（单跑连过 3 次都绿，
+        # 混在 56 步里跑却失败）。原因不是 Esc 坏了，是「发一次键 + 死等 200ms」：
+        # 回归里前面刚跑过几十个 Tk 窗口，事件队列堆积、窗口重建还没走完，
+        # 200ms 到点时 close_settings 可能还没轮到执行。原来只在发键前「试着」
+        # focus_force 一下（异常还静默吞掉），焦点拿不到就白等。
+        # 现在：先确认真的拿到焦点，再发键，然后**轮询**等窗口消失（最多 1.5s）。
+        # 断言含义没变——真关不掉照样失败，只是不再被时序误伤。
+        def _win_gone():
+            w = app.settings_win
+            return w is None or not w.winfo_exists()
+
+        for _try in range(3):
+            try:
+                app.settings_win.focus_force()
+            except Exception:
+                pass
+            pump(root, 150)
+            got_focus = True
+            try:
+                got_focus = root.focus_displayof() is not None or \
+                    app.settings_win.focus_displayof() is not None
+            except Exception:
+                got_focus = True
+            if got_focus:
+                break
         app.settings_win.event_generate("<Escape>")
-        pump(root, 200)
-        ok("Esc 关掉二级窗", app.settings_win is None
-           or not app.settings_win.winfo_exists())
+        _deadline = time.time() + 1.5
+        while time.time() < _deadline and not _win_gone():
+            pump(root, 100)
+        ok("Esc 关掉二级窗", _win_gone(),
+           "" if _win_gone() else "发了 Escape 并等了 1.5s，窗口仍在")
         app.open_settings()
         pump(root, 200)
         # 头部「设置」按钮 v2.29 起已取消（菜单里已有同一入口，settings_btn 恒为

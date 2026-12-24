@@ -1,0 +1,147 @@
+{
+ "_说明": [
+  "O16 性能预算。这里的数值不是设计目标，是实测基线：先跑 bench_core.py --force-baseline",
+  "把中位数写进 baseline 段；本文件的 budget 段只放「允许回退多少」。",
+  "为什么分成两层：绝对值随机器/字体环境变化，跨机器直接比毫无意义；",
+  "但「这一次比上一次慢了百分之多少」在同一台机器上是可比的，这才是能上门禁的东西。"
+ ],
+ "_机器": "基线只对采集它的那台机器/那套字体环境成立。换机器时 report_perf.json 里的 machine 段会变，",
+ "_机器2": "脚本会提示「环境不一致，只记录不判红」，绝不拿别人的绝对值卡你。",
+ "budget": {
+  "_说明": "回退容忍度。报告 9.6 建议：中位数回退 ≤20% 警告、≤30% 阻断；200 页格式化不许超线性。",
+  "warn_ratio": 1.2,
+  "block_ratio": 1.3,
+  "noise_ratio": 1.1,
+  "_noise": "同一环境连跑两次，中位数波动超过 10% 的项，本轮改按最小值判（外部干扰只会让耗时变长，不会变短）。",
+  "abs_floor_seconds": 0.1,
+  "_abs_floor": "基线低于 0.1 秒的操作改看绝对差、不看倍数：51ms 抖到 129ms 是 ×2.5，但只多了 78ms，用户根本感觉不到，拿它阻断发版毫无意义。",
+  "warn_abs_seconds": 0.1,
+  "block_abs_seconds": 0.2,
+  "scaling_max_ratio": 1.35,
+  "_scaling": "200 页耗时 ÷ 小稿耗时，再除以（200 页字数 ÷ 小稿字数）。按字数而不是段数/页数：字数才是排版真正的工作量，页数会随规则变化。",
+  "samples": 3,
+  "_samples": "每项采 3 次取中位数与 P95；--quick 时降到 1 次，只作冒烟。",
+  "small_samples": 7,
+  "_small_samples": "耗时低于 0.1 秒的项（校验小稿、打开对话框）采 7 次：样本太少时单次抖动就能把中位数带跑。",
+  "mem_floor_mb": 2048,
+  "_mem_floor": "可用物理内存低于此值（MB）时，200 页这类大稿项只记录不判红。不是给代码开后门：200 页要解析近 2000 段，内存被别的东西占满时同一份代码实测能从 3.9s 变 9.2s，那不是代码退步。想在严格环境里判定，请关掉占内存的程序再跑。",
+  "timeout_seconds": 900
+ },
+ "cases": [
+  {
+   "key": "cold_start_to_window",
+   "name": "冷启动到主窗可用",
+   "kind": "startup",
+   "records": "另起进程量，不含更新网络（DISABLE_UPDATE=1）",
+   "sample": "无"
+  },
+  {
+   "key": "open_dialog",
+   "name": "打开「选择文件」对话框",
+   "kind": "ui",
+   "records": "只量对话框构建，不真的选文件",
+   "sample": "无"
+  },
+  {
+   "key": "check_small",
+   "name": "校验小稿（01-下行文）",
+   "kind": "check",
+   "records": "check_docx 全量规则",
+   "sample": "01-下行文.docx"
+  },
+  {
+   "key": "check_200p",
+   "name": "校验 200 页大稿",
+   "kind": "check",
+   "records": "check_docx 全量规则",
+   "sample": "两百页.docx（生成）"
+  },
+  {
+   "key": "format_small",
+   "name": "排版小稿（01-下行文）",
+   "kind": "format",
+   "records": "process_file 全流程，不含 PDF",
+   "sample": "01-下行文.docx"
+  },
+  {
+   "key": "format_200p",
+   "name": "排版 200 页大稿",
+   "kind": "format",
+   "records": "process_file 全流程，不含 PDF",
+   "sample": "两百页.docx（生成）"
+  },
+  {
+   "key": "preview_first_page",
+   "name": "预览首屏（200 页大稿第 1 页）",
+   "kind": "preview",
+   "records": "分页 + 渲染第一页，缓存不预热",
+   "sample": "两百页.docx 的排版成品"
+  },
+  {
+   "key": "export_pdf",
+   "name": "导出 PDF（小稿）",
+   "kind": "export",
+   "records": "Word/WPS 导 PDF，无 Office 时跳过",
+   "sample": "01-下行文.docx 的排版成品"
+  }
+ ],
+ "baseline": {
+  "_说明": "由 bench_core.py --force-baseline 写入，禁止手改。",
+  "created": "2026-12-23 17:06:10",
+  "machine": {
+   "平台": "Windows-10-10.0.19045-SP0",
+   "处理器": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+   "核数": 12,
+   "Python": "3.13.7",
+   "实现": "CPython",
+   "主机名_哈希": "25a60fbd1b1937fd",
+   "_主机名说明": "只存哈希：报告要能贴进 issue，不该带出内网机器名。",
+   "字体环境": {
+    "中文字体数": 432,
+    "西文字体数": 230
+   },
+   "Office": "Word"
+  },
+  "cases": {
+   "check_small": {
+    "median": 0.051,
+    "p95": 0.058,
+    "min": 0.046
+   },
+   "format_small": {
+    "median": 0.577,
+    "p95": 0.581,
+    "min": 0.568
+   },
+   "check_200p": {
+    "median": 5.748,
+    "p95": 6.217,
+    "min": 5.488
+   },
+   "format_200p": {
+    "median": 6.106,
+    "p95": 6.694,
+    "min": 5.885
+   },
+   "preview_first_page": {
+    "median": 0.606,
+    "p95": 0.693,
+    "min": 0.585
+   },
+   "export_pdf": {
+    "median": 3.331,
+    "p95": 3.409,
+    "min": 3.153
+   },
+   "cold_start_to_window": {
+    "median": 2.973,
+    "p95": 3.83,
+    "min": 2.452
+   }
+  },
+  "calib": {
+   "seconds": 0.1292,
+   "_说明": "负载探针：建基线时那段固定 CPU 活耗时多少秒。以后每轮按 本轮÷此值 折回，用来抵掉整机负载波动。"
+  }
+ }
+}

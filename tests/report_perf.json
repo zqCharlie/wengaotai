@@ -1,0 +1,242 @@
+{
+  "schema": "gw_perf_v1",
+  "created": "2026-12-24 10:10:39",
+  "version": "4.1.9",
+  "machine": {
+    "平台": "Windows-10-10.0.19045-SP0",
+    "处理器": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "核数": 12,
+    "Python": "3.12.8",
+    "实现": "CPython",
+    "主机名_哈希": "25a60fbd1b1937fd",
+    "_主机名说明": "只存哈希：报告要能贴进 issue，不该带出内网机器名。",
+    "字体环境": {
+      "中文字体数": 432,
+      "西文字体数": 230
+    },
+    "Office": "Word",
+    "可用内存MB": 4098.9
+  },
+  "budget": {
+    "warn_ratio": 1.2,
+    "block_ratio": 1.3,
+    "noise_ratio": 1.1,
+    "abs_floor_seconds": 0.1,
+    "warn_abs_seconds": 0.1,
+    "block_abs_seconds": 0.2,
+    "scaling_max_ratio": 1.35,
+    "samples": 3,
+    "small_samples": 7,
+    "mem_floor_mb": 2048,
+    "timeout_seconds": 900
+  },
+  "samples_per_case": 3,
+  "total_seconds": 75.85,
+  "peak_mem_mb": 123.6,
+  "free_mem_mb_min": 3782.7,
+  "mem_floor_mb": 2048,
+  "cases": {
+    "check_small": {
+      "name": "校验小稿",
+      "median": 0.036,
+      "p95": 0.039,
+      "min": 0.032,
+      "max": 0.039,
+      "samples": [
+        0.036,
+        0.034,
+        0.036,
+        0.039,
+        0.032,
+        0.039,
+        0.033
+      ],
+      "warmup": 0.054,
+      "free_mem_mb": 4051.0,
+      "meta": {
+        "paragraphs": 21,
+        "chars": 462
+      },
+      "noisy": true
+    },
+    "format_small": {
+      "name": "排版小稿",
+      "median": 0.274,
+      "p95": 0.373,
+      "min": 0.263,
+      "max": 0.383,
+      "samples": [
+        0.263,
+        0.274,
+        0.383
+      ],
+      "warmup": 0.365,
+      "free_mem_mb": 4025.4,
+      "meta": {
+        "paragraphs": 21,
+        "chars": 462
+      },
+      "noisy": true
+    },
+    "check_200p": {
+      "name": "校验 200 页大稿",
+      "median": 4.77,
+      "p95": 5.337,
+      "min": 4.193,
+      "max": 5.4,
+      "samples": [
+        4.77,
+        5.4,
+        4.193
+      ],
+      "warmup": 3.841,
+      "free_mem_mb": 3855.4,
+      "meta": {
+        "paragraphs": 1998,
+        "chars": 71741
+      },
+      "noisy": true
+    },
+    "format_200p": {
+      "name": "排版 200 页大稿",
+      "median": 4.815,
+      "p95": 4.882,
+      "min": 4.649,
+      "max": 4.89,
+      "samples": [
+        4.649,
+        4.815,
+        4.89
+      ],
+      "warmup": 4.712,
+      "free_mem_mb": 3856.5,
+      "meta": {
+        "paragraphs": 1998,
+        "chars": 71741
+      },
+      "noisy": false
+    },
+    "preview_first_page": {
+      "name": "预览首屏",
+      "median": 0.423,
+      "p95": 0.43,
+      "min": 0.422,
+      "max": 0.431,
+      "samples": [
+        0.431,
+        0.422,
+        0.423
+      ],
+      "warmup": 0.458,
+      "free_mem_mb": 3916.4,
+      "meta": {
+        "paragraphs": 1998,
+        "chars": 71741
+      },
+      "noisy": false
+    },
+    "export_pdf": {
+      "name": "导出 PDF",
+      "median": 2.04,
+      "p95": 2.272,
+      "min": 2.025,
+      "max": 2.298,
+      "samples": [
+        2.04,
+        2.298,
+        2.025
+      ],
+      "warmup": 3.126,
+      "free_mem_mb": 3782.7,
+      "meta": {
+        "paragraphs": 1998,
+        "chars": 71741
+      },
+      "noisy": true
+    },
+    "open_dialog": {
+      "name": "打开「选择文件」对话框",
+      "skipped": true,
+      "skip_reason": "RuntimeError: 原生对话框 15s 没关掉（无人值守环境常见），请在有桌面的真机上跑 --only open_dialog"
+    },
+    "cold_start_to_window": {
+      "name": "冷启动到主窗可用",
+      "median": 2.018,
+      "p95": 3.009,
+      "min": 2.005,
+      "max": 3.119,
+      "samples": [
+        3.119,
+        2.005,
+        2.018
+      ],
+      "meta": {}
+    }
+  },
+  "compare": [
+    {
+      "key": "check_small",
+      "name": "校验小稿",
+      "state": "ok",
+      "detail": "0.046s → 0.032s（-0.014s，×0.70，按最小值判（本轮波动偏大））"
+    },
+    {
+      "key": "format_small",
+      "name": "排版小稿",
+      "state": "ok",
+      "detail": "0.568s → 0.263s（×0.46，基线 0.568s，按最小值判（本轮波动偏大））"
+    },
+    {
+      "key": "check_200p",
+      "name": "校验 200 页大稿",
+      "state": "ok",
+      "detail": "5.488s → 4.193s（×0.76，基线 5.488s，按最小值判（本轮波动偏大））"
+    },
+    {
+      "key": "format_200p",
+      "name": "排版 200 页大稿",
+      "state": "ok",
+      "detail": "6.106s → 4.815s（×0.79，基线 6.106s，按中位数判）"
+    },
+    {
+      "key": "preview_first_page",
+      "name": "预览首屏",
+      "state": "ok",
+      "detail": "0.606s → 0.423s（×0.70，基线 0.606s，按中位数判）"
+    },
+    {
+      "key": "export_pdf",
+      "name": "导出 PDF",
+      "state": "ok",
+      "detail": "3.153s → 2.025s（×0.64，基线 3.153s，按最小值判（本轮波动偏大））"
+    },
+    {
+      "key": "open_dialog",
+      "name": "打开「选择文件」对话框",
+      "state": "skip",
+      "detail": "RuntimeError: 原生对话框 15s 没关掉（无人值守环境常见），请在有桌面的真机上跑 --only open_dialog"
+    },
+    {
+      "key": "cold_start_to_window",
+      "name": "冷启动到主窗可用",
+      "state": "ok",
+      "detail": "2.973s → 2.018s（×0.68，基线 2.973s，按中位数判）"
+    }
+  ],
+  "scaling": {
+    "verdict": "ok",
+    "耗时比": 17.57,
+    "字数比": 155.28,
+    "归一化后": 0.113,
+    "上限": 1.35,
+    "说明": "归一化后 0.113 ≤ 上限 1.35（= 耗时增幅 ÷ 字数增幅；>1 表示单字成本随篇幅上涨，即超线性）"
+  },
+  "same_env_as_baseline": true,
+  "baseline_created": "",
+  "calib": {
+    "seconds": 0.0762,
+    "baseline_seconds": 0.1292,
+    "ratio": 0.59
+  },
+  "verdict": "pass"
+}

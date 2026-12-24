@@ -111,7 +111,30 @@ def main():
     db.event_generate("<Leave>")
     settle(db, M.PAPER)
     eq("移开后回到透明底", db.cget("bg"), M.PAPER)
-    eq("文字按钮无边框", mk("text", "m").cget("highlightthickness"), 0)
+    # R11：文字按钮原来写死 takefocus=0 + highlightthickness=0，11 套主题实测键盘
+    # 完全跳不过去（最近记录删除 / 规则链接 / 设置底部操作 / 二级窗取消都点不到）。
+    # 焦点标记采用「下划线 + accent_soft 底」而不是 highlightthickness——后者会撑高控件
+    # （ring=2 时 29→33），连带把整行布局推歪（ui_geometry 实测 528 处位移）。
+    tb = mk("text", "m")
+    tb.pack()
+    root.update()
+    h_before = tb.winfo_height()
+    eq("文字按钮可聚焦", bool(tb.cget("takefocus")), True)
+    eq("文字按钮保持无边框（零布局影响）", tb.cget("highlightthickness"), 0)
+    ok_font = "underline" not in str(tb.cget("font"))
+    eq("文字按钮默认无下划线", ok_font, True)
+    app._btn_paint(tb, focus=True)
+    settle(tb, M.ACCENT_SOFT)
+    eq("文字按钮聚焦时底色为 accent_soft", tb.cget("bg"), M.ACCENT_SOFT)
+    eq("文字按钮聚焦时字色为 accent_text", tb.cget("fg"), M.SEAL_TEXT)
+    eq("文字按钮聚焦时带下划线", "underline" in str(tb.cget("font")), True)
+    eq("聚焦不改变高度", tb.winfo_height(), h_before)
+    app._btn_paint(tb, focus=False, hover=True)
+    settle(tb, M.PAPER)
+    eq("悬停时下划线消失", "underline" in str(tb.cget("font")), False)
+    eq("悬停也不改变高度", tb.winfo_height(), h_before)
+    app._btn_paint(tb, focus=False, hover=False)
+    tb.pack_forget()
 
     # 5 禁用与加载都不响，启用后正常响
     hits.clear()
@@ -137,9 +160,13 @@ def main():
     root.update()
     eq("回车触发", len(hits), 2)
 
-    # 7 聚焦时边框转印泥红，且不改尺寸
+    # 7 聚焦时边框转 FOCUS（不是印泥红），且不改尺寸
+    # R1（质检）：这里原来断言 M.SEAL，但实现 `_btn_paint` 取的是 M.FOCUS——
+    # 两者在 gbold 主题下恰好同色（#A5372A），在其它主题下不同，于是自带回归
+    # 长期 33/34。实现侧注释写明「聚焦环单独一色：与印泥红分开，套主题时不会撞色」，
+    # 这个设计是对的（焦点环要跨主题可辨），所以按报告默认选项①改断言，不改实现。
     app._btn_paint(b2, focus=True)
-    eq("聚焦环颜色", b2.cget("highlightbackground"), M.SEAL)
+    eq("聚焦环颜色", b2.cget("highlightbackground"), M.FOCUS)
     app._btn_paint(b2, focus=False)
 
     # 8 加载态换文案后，恢复时回到建按钮时那句

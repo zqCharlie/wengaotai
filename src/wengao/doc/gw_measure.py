@@ -19,6 +19,28 @@ _dc = None
 _fonts = {}                     # (face, size_pt, bold) -> HFONT
 _cache = {}                     # (face, size_pt, bold, text) -> 宽度磅
 
+# O17：量宽缓存的 key 里带着**整段文本**，长文档批量处理时会一直涨。
+# 上限按条目数算（不按字节，字节算起来本身就要遍历），超了整批清空而不是
+# 逐条淘汰：这里的命中率靠「同一段反复量」，旧条目本来就不该留着。
+# 50000 条的实测占用在 20 MB 量级，比「跑 20 份稿子内存翻倍」划算得多。
+CACHE_MAX = 50000
+_cache_evictions = 0
+
+
+def cache_stats():
+    """给诊断用：条目数、上限、清空过几次。"""
+    return {"条目": len(_cache), "上限": CACHE_MAX, "清空次数": _cache_evictions}
+
+
+def clear_cache():
+    """显式清空（切换大稿、插件刷新时调用）。返回清掉的条数。"""
+    global _cache_evictions
+    n = len(_cache)
+    _cache.clear()
+    if n:
+        _cache_evictions += 1
+    return n
+
 
 class _LOGFONTW(ctypes.Structure):
     _fields_ = [
@@ -99,6 +121,7 @@ def available():
 
 def text_width_pt(text, face, size_pt, bold=False):
     """这段字在这个字号下排出来多宽（磅）；量不了返回 None"""
+    global _cache_evictions
     if not text:
         return 0.0
     if not _init():
@@ -115,6 +138,9 @@ def text_width_pt(text, face, size_pt, bold=False):
         if not ok:
             return None
         w = sz.cx * PT_PER_PX
+        if len(_cache) >= CACHE_MAX:          # O17：到顶就整批清，不让它线性涨下去
+            _cache.clear()
+            _cache_evictions += 1
         _cache[key] = w
         return w
     except Exception:

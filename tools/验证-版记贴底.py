@@ -34,7 +34,10 @@ dst, pdf = E.process_file(src, out, cfg, fonts, True, lambda m: print(m))
 print("产物：", dst)
 print("PDF：", pdf)
 
-img, total = PV.render_page(dst, total - 1 if False else 1, 900, 1270)
+# R3：原来这里写 `PV.render_page(dst, total - 1 if False else 1, 900, 1270)`，
+# total 还没被赋值就用，运行时直接 NameError。先渲第 1 页拿到总页数，
+# 再把末页（版记所在页）渲出来。
+_img1, total = PV.render_page(dst, 1, 900, 1270)
 # 版记在最后一页，先看总页数再渲染末页
 img, total = PV.render_page(dst, total, 900, 1270)
 px_per_mm = img.height / float(cfg["paper_h_mm"])

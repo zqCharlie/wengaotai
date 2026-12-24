@@ -42,6 +42,10 @@ tests/输出/
 tests/结果/
 tests/ux_shots/
 tests/_fake_font.ttf
+# 回归脚本生成的排查产物：每次都覆写，属于本机运行痕迹，不入库。
+# （last_steps/*.log 本来就被上面的 *.log 盖住，这里把清单文件和目录一起写明）
+tests/last_failures.txt
+tests/last_steps/
 # 批次清单含源文件绝对路径，任何目录下都不入库
 .文稿台-*.jsonl
 **/.文稿台-*.jsonl

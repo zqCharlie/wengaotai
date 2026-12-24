@@ -30,21 +30,24 @@ FAILS = []
 # 模块名 → 子包。与 src/wengao/*/ 下的实际文件保持一致；
 # test_repo_shape.py 会交叉核对这张表与磁盘是否一致，防止表先烂掉。
 LAYERS = {
-    "infra": ("app_updater", "gw_config", "gw_geomui", "gw_journal",
-              "gw_log", "gw_migrate", "gw_motion", "gw_paths", "gw_tokens",
-              "gw_update", "gw_update_config"),
-    "doc": ("gw_docx", "gw_engine", "gw_kinds", "gw_layout", "gw_measure",
-            "gw_paginate", "gw_paint", "gw_parse", "gw_pdf", "gw_pdf3",
-            "gw_rules", "gw_title"),
-    "check": ("gw_check", "gw_diag", "gw_geom"),
-    "ui": ("gw_job", "gw_manual", "gw_preview", "gw_stepper", "gw_ui", "gw_wizard"),
+    "infra": ("app_updater", "gw_atomic", "gw_config", "gw_geomui",
+              "gw_journal", "gw_log", "gw_migrate", "gw_motion", "gw_naming",
+              "gw_paths", "gw_perf", "gw_tokens", "gw_update", "gw_update_config"),
+    "doc": ("gw_conv", "gw_docx", "gw_engine", "gw_kinds", "gw_layout",
+            "gw_measure", "gw_paginate", "gw_paint", "gw_parse", "gw_pdf",
+            "gw_pdf3", "gw_rules", "gw_title"),
+    "check": ("gw_check", "gw_diag", "gw_fix", "gw_geom"),
+    # app 层（O21 第一步）：不依赖 Tk 的业务编排，夹在 check 与 ui 之间
+    "app": ("gw_job", "gw_task", "gw_taskrun"),
+    "ui": ("gw_manual", "gw_preview", "gw_stepper", "gw_taskui", "gw_ui", "gw_wizard"),
 }
 # 允许谁用谁：值是该层可以 import 的层
 ALLOWED = {
     "infra": set(),
     "doc": {"infra", "doc"},
     "check": {"infra", "doc", "check"},
-    "ui": {"infra", "doc", "check", "ui"},
+    "app": {"infra", "doc", "check", "app"},
+    "ui": {"infra", "doc", "check", "app", "ui"},
 }
 
 MOVED = ["set_run_font", "set_indent", "set_para", "fld_run", "setup_section",
@@ -98,7 +101,7 @@ def main():
         for mod in mods:
             if not os.path.isfile(os.path.join(SRC, "wengao", pkg, mod + ".py")):
                 missing.append("%s/%s.py" % (pkg, mod))
-    eq("层表里的 32 个模块都在磁盘上", missing, [])
+    eq("层表里的模块都在磁盘上", missing, [])
     print("   · 共 %d 个模块：%s" %
           (sum(len(v) for v in LAYERS.values()),
            "、".join("%s %d" % (k, len(v)) for k, v in LAYERS.items())))

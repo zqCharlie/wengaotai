@@ -1,20 +1,20 @@
-# 文稿台（WengaoTai）v4.1.9
+# 文稿台（WengaoTai）v4.1.10
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
 - Gitee（主仓库 / 更新源）：<https://gitee.com/zqcharlie9/wengaotai>
-- GitHub（源码与更新源镜像，独立仓库，不再使用旧项目 `win-auto-update`）：<https://github.com/zqCharlie/wengaotai>
+- GitHub（源码与更新源镜像）：<https://github.com/zqCharlie/wengaotai>
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.9>（下载 `WengaoTai-4.1.9-win64.zip`），解压后运行 `文稿台.exe`。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.10>（下载 `WengaoTai-4.1.10-win64.zip`），解压后运行 `文稿台.exe`。
 - 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选：全新安装首次打开时会自动展示一次用户手册，但不会勾选该开关；之后启动仅在勾选时自动弹出，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
 - 排版中间稿（`原名_排版.docx` / `.pdf`）存 `data/temp/排版结果/`，批次清单存 `data/jobs/.文稿台-批次.jsonl`，**不写入源文件所在目录**；「导出」保存框默认回到源文件所在目录（结果旁的 PDF 一并复制）。
 
 ## 自动更新
 
-客户端内置两个更新源（只读配置 `src/gw_update_config.py`，**客户端设置里不提供更新设置**）：
+客户端内置两个更新源（只读配置 `src/wengao/infra/gw_update_config.py`，**客户端设置里不提供更新设置**）：
 
 1. Gitee（主源，优先）  
    `https://gitee.com/zqcharlie9/wengaotai/raw/master/update/latest.json`
@@ -25,11 +25,12 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 - 启动约 3 秒后自动检查一次（**每次启动都强制联网核对一次**，不受上次检查 24 小时节流影响；此后自动检查按 24 小时间隔），也随时可从菜单 **帮助 → 检查更新** 手动检查。
 - 检查更新弹窗只展示版本对比、按条换行的更新日志与更新包大小，不展示来源地址与顶部小标签。
-- 清单 `latest.json` 使用 Ed25519 签名（`key_id = d45138d83305519a`，公钥硬编码在客户端 `src/gw_update_config.py` 的 `TRUSTED_KEYS` 中），客户端先验签再下载；下载后再校验 SHA-256 与大小。
+- 清单 `latest.json` 使用 Ed25519 签名（`key_id = d45138d83305519a`，公钥硬编码在客户端 `src/wengao/infra/gw_update_config.py` 的 `TRUSTED_KEYS` 中），客户端先验签再下载；下载后再校验 SHA-256 与大小。
 - 安装包先解压到暂存目录，确认 `文稿台.exe` 存在后由批处理脚本在程序退出后替换并重启；替换前自动备份，失败会回滚并写入 `update_result.txt`。
 - 替换脚本以**隐藏方式**启动：仅使用 `CREATE_NO_WINDOW` + `STARTUPINFO(SW_HIDE)`，且不把 `DETACHED_PROCESS` 混用（两者同用会让 `robocopy` / `ping` 弹出命令行窗口）；同时剥离 PyInstaller 注入的 `_PYI_*` / `PYINSTALLER_*` 变量，避免新版 EXE 复用旧临时解包目录而弹出 `Error`。
 - 两个源按顺序回退：Gitee 不可用或清单无效时自动尝试 GitHub。
-- 审计/排障可用环境变量临时覆盖（普通用户无需关心）：`GONGWEN_UPDATE_URLS`、`GONGWEN_UPDATE_AUTO=0`、`GONGWEN_UPDATE_ALLOW_LOCAL=1`。
+- 审计/排障可用环境变量临时覆盖（普通用户无需关心；完整列表见 `src/wengao/infra/gw_update_config.py` 顶部说明与 `gw_update.py` / `main.py` 的读取处）：`GONGWEN_UPDATE_URLS`、`GONGWEN_UPDATE_AUTO=0`、`GONGWEN_UPDATE_ALLOW_LOCAL=1`、`GW_DISABLE_UPDATE=1`（彻底不启动更新管理器）。
+  ⚠ `GONGWEN_UPDATE_ALLOW_UNSIGNED=1` 会跳过验签，**仅限本地调试，禁止用于发布或任何生产环境**。
 - 发布私钥 **不在本仓库中**，请自行妥善保管；仓库只包含验签用的公钥。
 
 ## 直接从源码运行
@@ -47,61 +48,85 @@ python src\main.py --ui-geometry       # 界面几何自检
 
 ## 构建安装包
 
+**在仓库根目录执行**：
+
 ```powershell
-python -m PyInstaller --noconfirm --clean build\文稿台.spec --distpath ..\dist_v4.1.9 --workpath ..\build_v4.1.9
+python -m PyInstaller --noconfirm --clean build\文稿台.spec --distpath ..\dist_v4.1.10 --workpath ..\build_v4.1.10
 ```
 
-产物：`dist_v4.1.9/文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+产物在**仓库上一级目录**：`..\dist_v4.1.10\文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+`release/autoupdate.json` 的 `paths.dist`（`../../dist_v4.1.10/文稿台.exe`，相对 `release/` 解析）
+指的就是同一个文件，`publish_release.py` 默认从这里取产物；发布前先确认它存在。
+目录名带版本号，出下一版时这两处与 `paths.dist` 要一起改（`check_versions.py` 会校验 `paths.dist`）。
 
 ## 发布新版本
 
-发布工具在 `release/tools/`：
+发布工具在 `release/tools/`，**在仓库根目录执行**（两个脚本的 `--config` 默认是相对当前目录的
+`autoupdate.json`，仓库根没有这个文件，必须显式给 `release\autoupdate.json`）：
 
 ```powershell
-# 1) 升级版本号（autoupdate.json 与 gw_update_config.py；另同步 main.py / version_info.txt）
-python release\tools\bump_version.py 4.1.9
+# 1) 升级版本号：只改 release/autoupdate.json 的 app.version 与客户端配置 APP_VERSION
+#    （若 release/ 下有 pyproject.toml 且含 [project] version，也一并同步）
+python release\tools\bump_version.py 4.2.0 --config release\autoupdate.json
+python release\tools\check_versions.py          # 其余版本位置按它的输出逐项同步，改完必须复跑
 
 # 2) 构建 exe 后生成带签名的 zip + latest.json（输出到 release/out/github 与 release/out/gitee）
-python release\tools\publish_release.py --version 4.1.9 --source gitee --offline-check
-#    正式发布时去掉 --offline-check，需设置环境变量 GITEE_TOKEN / GITHUB_TOKEN（repo 写权限）
-
-# 3) GitHub 镜像源：发布到独立仓库 zqCharlie/wengaotai 的 Release，并把 latest.json 提交到 master:update/
+python release\tools\bump_version.py 4.2.0 --config release\autoupdate.json --dry-run   # 先看会改什么
+python release\tools\publish_release.py --version 4.2.0 --config release\autoupdate.json --source all
+#    正式发布需同时配置 GITEE_TOKEN 与 GITHUB_TOKEN（repo 写权限）
+#    只发单源：--source gitee / --source github（此时只需对应那一个 token）
+#    --offline-check 仅跳过发布前的线上版本单调性检查（离线/测试环境用），不是「不下载上传」的开关
 ```
 
 说明：
 
+- `bump_version.py` **只**同步 `release/autoupdate.json` 的 `app.version` 与 `paths.client_config`
+  指向的客户端 `APP_VERSION`（+ 可选 pyproject）；`main.py` 的 `VERSION`、`build/version_info.txt` 四组、
+  手册徽标/页脚、`使用说明.md`、`包内源码包说明.md`、`CHANGELOG.md`、README 的 tag 与资产名都要手工同步，
+  以 `python release\tools\check_versions.py` 的输出为清单（当前 **17 处**），发布前必须复跑且全部 ✓。
 - `latest.json` 由发布工具生成并签名；Gitee 源（`gitee-release`）会把 zip 作为 Release 附件上传，清单中的 `url` 是 Release 附件绝对地址，manifest 提交到 `master:update/latest.json`；GitHub 镜像同理使用独立仓库 `zqCharlie/wengaotai` 的 Release 与 `master:update/latest.json`。
 - Gitee raw 对较大二进制需要登录，因此 zip 不放在仓库 `update/`，而是放 Releases 附件；`update/` 只保留 `latest.json`。
-- Gitee 同版本重发时若旧 Release 已存在，请先删除旧 Release 再发布，避免出现同名重复附件。
+- Gitee 同版本重发**直接执行发布命令即可**：工具检测到线上同版本会自动按 `--republish` 处理，上传前通过 API 删除同名旧附件再传；确需修正 Release 标题/说明时只编辑 Release，**不要删掉整个 Release**（会连带清空该版本的说明与历史记录）。
 - 签名私钥通过 `release/keys/update_private.key` 或 `--sign-key` / 环境变量 `AUTOUPDATE_SIGN_KEY` 提供，切勿提交。
 
 ## 目录结构
 
-仓库为全英文工程布局（v4.1.9 起，旧中文目录名已全部改名）：
+仓库以英文工程目录为主（v4.1.9 起，8 个旧中文工程目录已改名；`第三方许可/` 与中文文档文件名保留）：
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/main.py` | 界面入口（向导、设置、预览、状态机） |
+| `src/main.py` | **主窗**与界面入口（向导、设置、预览、状态机），业务逻辑也在这里 |
 | `src/wengao/infra/` | 基础设施层（配置/路径/日志/迁移/动效/令牌/更新器），11 个模块 |
 | `src/wengao/doc/` | 文档层（解析/规则/排版/分页/测量/绘制/PDF/docx 写出），12 个模块 |
 | `src/wengao/check/` | 校验层（公文检查/诊断/几何自检），3 个模块 |
-| `src/wengao/ui/` | 界面层（主窗/向导/预览/步骤条/手册/作业调度），6 个模块 |
+| `src/wengao/ui/` | 界面层（自绘控件/向导/预览/步骤条/手册/作业模型），6 个模块；作业模型 `gw_job` 尚未接入主流程 |
+| `assets/` | 图标母版 `app-icon-1024.png`（改图从这里改，再导出 ico 与 png） |
 | `update/` | 更新源清单 `latest.json`（最新版本的签名清单） |
 | `manual/` | 离线用户手册（`index.html`） |
 | `rules/` | 排版判据与 GB/T 9704-2012 参数 |
 | `samples/` | 可复现示例稿件 |
-| `tests/` | 排版与界面回归脚本（30 个 `test_*.py`）、几何基线 `baseline/`、样稿 `样稿/` |
+| `tests/` | 排版与界面回归脚本（35 个 `test_*.py`）、几何基线 `baseline/`、样稿 `样稿/` |
 | `tools/` | 自检与演示脚本 |
 | `build/` | PyInstaller 配置（`文稿台.spec`、`version_info.txt`、`app.manifest`） |
 | `release/` | 版本号升级、打包签名与发布工具（`autoupdate.json`、`tools/`） |
 | `docs/` | 设计与批次记录、过程台账（`开发过程/`） |
-| `使用说明.md`、`CHANGELOG.md` | 使用说明与版本记录 |
+| `requirements.txt` | 运行依赖（从源码跑需要装） |
+| `requirements-build.txt` | 打包依赖（PyInstaller，出 exe 时才装） |
+| `使用说明.md`、`CHANGELOG.md` | 开发者/版本说明与版本记录（普通用户看内置手册） |
+| `包内源码包说明.md` | 源码包随附的快速说明（怎么跑、怎么打包、本版改了什么） |
 | `第三方许可/` | 第三方组件授权说明 |
 
 依赖方向固定为 `infra ← doc ← check ← ui`（下层不 import 上层），由
 `tests/test_layers.py` 三重守卫（层表 / 允许矩阵 / 跨层反向扫描）拦截违规。
 
 ## 版本说明
+
+### v4.1.10
+- 修复「必须更新」提示退不掉：管理员取消强制更新后，客户端不再被本地旧记录拦住，会正常放行进入主界面。
+- 修复损坏/加密 docx 预览长时间卡住：打开前先做零依赖预检（文件头、zip 结构、OLE 加密容器、0 字节），一秒钟内给出「文件已损坏」或「文档已加密，请先解除密码保护」；导出 PDF 加硬超时，超时只清理本次新拉起的 Office 进程。
+- 修复更新说明过长时后半段看不到：说明区改为定高容器 + 可滚动，按钮固定不位移。
+- 更新窗标题统一「软件更新」。
+- 新增两组回归：`tests/test_r08_preview_hang.py`（35 项，预览挂起专项）、`tests/test_w_notes.py`（20 项，长说明可读性）。
 
 ### v4.1.9
 - 校验发现的中文半角标点自动转全角（主送冒号、中文旁括号/引号等）。
@@ -110,7 +135,7 @@ python release\tools\publish_release.py --version 4.1.9 --source gitee --offline
 - **目录全英文工程布局**：`打包/回归/工具/文档/更新发布/规则/手册/示例` → `build/tests/tools/docs/release/rules/manual/samples`；`release/release/` 收口为 `release/out/`。
 - **`src/` 收入 `wengao` 包**：32 个模块按 `infra ← doc ← check ← ui` 四层归位，`tests/test_layers.py` 拦截跨层反向依赖。资源查找链双名兼容（`rules/` 与老名 `规则/`），老客户端 exe 旁的规则目录不受影响。
 
-### v4.1.9
+### v4.1.8
 
 - 排版中间稿（`原名_排版.docx` 与同名 `.pdf`）改存 `data/temp/排版结果/`，批次清单固定写 `data/jobs/.文稿台-批次.jsonl`，源文件所在目录不再出现任何临时文件。
 - 「导出」保存框默认定位回源文件所在目录（即使设置了指定输出目录也回源目录），文件名为 `原名_排版.docx`；结果旁的 PDF 一并复制，工作区里的结果保留。
@@ -131,9 +156,10 @@ python release\tools\publish_release.py --version 4.1.9 --source gitee --offline
 
 ### v4.1.5
 
-- 用户手册页脚「启动时显示用户手册」默认不勾选（新装不再自动弹出）；勾选后可自动打开，开关与设置页共用。
+- 用户手册页脚「启动时显示用户手册」默认不勾选；勾选后可自动打开，开关与设置页共用。
 - 设置 → 主题页精简：去掉「排版过程与报错都会写在这里」「打开用户手册」按钮与「关掉后不再自动弹出…」说明，只保留开关。
 - 修复主按钮禁用时悬停后移开仍残留红底、灰字看不清的问题（悬停/移开按可用态恢复底色）。
+- 新装用户手册的展示方式在 v4.1.6 调整：首次打开自动展示一次（见上）。
 
 ### v4.1.4
 
@@ -145,9 +171,9 @@ python release\tools\publish_release.py --version 4.1.9 --source gitee --offline
 ### v4.1.3
 
 - 帮助菜单：**帮助 → 检查更新**（去掉菜单名末尾省略号）。
-- 更新源改为 **Gitee 主源优先、GitHub 独立镜像仓库回退**，不再引用旧项目 `win-auto-update`。
+- 更新源改为 **Gitee 主源优先、GitHub 镜像仓库回退**，不再引用旧项目 `win-auto-update`。
 - 修复自动更新 / 重启时弹出命令行、批处理窗口的问题：替换脚本隐藏启动，且不与 `DETACHED_PROCESS` 混用。
-- 用户手册：去掉底部「关闭」按钮与副标签、新增「在线阅读」入口（v4.1.4 已去掉）、修复目录跳转偏移与滚动同步，支持连续滚动阅读。
+- 用户手册：去掉底部「关闭」按钮与副标签、修复目录跳转偏移与滚动同步，支持连续滚动阅读。
 
 ### v4.1.2
 
