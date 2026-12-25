@@ -130,7 +130,17 @@ def _is_frozen():
 # 当前版本低于 `min_version` 时它会把 `manifest["mandatory"]` 归一为 True；
 # 这里只做三件事：把「已知的最低版本要求」持久化、跨重启/断网维持拦截、收敛出口。
 # 严禁在此绕过验签或覆盖逻辑（见报告 4.3 WP2 硬约束）。
-_REQUIRED_SCHEMA = 1
+#
+# ── schema 2（2026-12-24）────────────────────────────────────────────
+# 升到 2 **不是**为了加字段，而是为了**作废存量坏缓存**：
+# schema=1 期间的 `_remember_manifest_mandatory()` 会把「普通更新清单里
+# 高于本机的 `version`」误判成最低版本要求落盘（已在同文件二次修掉）。
+# 已经中招的机器缓存里写着 `min_version: 4.1.x`，光改代码救不回来——
+# `required_min_version()` 读到它照样返回非空、`startup()` 照样弹强制窗。
+# 而本机真实版本确实低于那个值，没有任何自愈路径，用户只能重装。
+# 换 schema 号等于「旧缓存一律不认」，下次正常检查更新时按新逻辑重写。
+# 代价：一次真实的强制要求会丢一次，重启后由下一次检查补回（清单是权威）。
+_REQUIRED_SCHEMA = 2
 _REQUIRED_NAME = "required_update.json"
 
 
@@ -732,6 +742,14 @@ class UpdateManager:
         except Exception:
             schema = 0
         if schema != _REQUIRED_SCHEMA:
+            if schema == 1:
+                # 1 号 schema 期间存在「普通清单 version 被误当最低版本」的缺陷，
+                # 存量缓存不可信：直接删掉，别再每启动一次刷一条警告。
+                # 见 _REQUIRED_SCHEMA 处的说明。
+                self.log("检测到旧版最低版本要求缓存（schema 1，可能被误写），已清除", "warn")
+                self._clear_required()
+                self._required = ""
+                return ""
             self.log("最低版本要求缓存版本不识（%s，按无缓存处理）" % schema, "warn")
             self._required = ""
             return ""
@@ -834,8 +852,24 @@ class UpdateManager:
         # 只有一种情况要保缓存：清单声明的要求**仍未满足**——那种时候
         # `app_updater` 会把 `mandatory` 归一成 True，本来就进不到这个分支；
         # 万一它没归一，这里也不该替用户撤销，留着更安全（防断网绕过）。
-        declared = (_valid_version(manifest.get("min_version"))
-                    or _valid_version(manifest.get("version")))
+        #
+        # ── 2026-12-24 二次修（严重回归，务必看清楚）──────────────
+        # 上一版这里写的是：
+        #     declared = _valid_version(manifest.get("min_version")) \
+        #                or _valid_version(manifest.get("version"))
+        # 即 `min_version` 缺失时**用 `version` 兜底**。这个兜底是错的：
+        # 任何一份普通更新清单都是「version=新版」，于是一台 4.1.9 只要
+        # 检查到 4.1.10 的**非强制**清单，就会走「4.1.9 < 4.1.10 成立」→
+        # `_save_required("4.1.10")` 把「最低支持版本」写进缓存，
+        # 下次启动直接弹「当前版本低于最低支持版本 v4.1.10 / 强制更新」，
+        # 按钮只剩「立即更新 / 退出程序」。
+        # 用户实测撞上（4.1.9 首次启动即被强制）。
+        #
+        # 兜底当初是为了兼容「app_updater 把 mandatory 归一成 True 却不回填
+        # min_version」。但那种情况 `manifest.get("mandatory")` 已经是真值，
+        # 上面那个分支就处理完了，**根本走不到这里**。所以这里只该认
+        # `min_version` 本身：没声明 = 没有最低版本要求 = 清缓存。
+        declared = _valid_version(manifest.get("min_version"))
         if declared and _version_lt(CFG.APP_VERSION, declared):
             self._save_required(declared, manifest.get("version"))
             return

@@ -228,14 +228,21 @@ def main():
     print("[6] W-05 强制态（复核 F0）")
     path = U._required_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    # schema 号必须跟随常量：写死 1 的话，schema 2 会把这份种子当「旧版坏缓存」
+    # 当场删掉（见 gw_update._REQUIRED_SCHEMA 的说明），下面的断言就落空了。
     with open(path, "w", encoding="utf-8") as f:
-        f.write('{"schema_version":1,"min_version":"9.9.9"}')
+        f.write('{"schema_version":%d,"min_version":"9.9.9"}' % U._REQUIRED_SCHEMA)
     mgr._required = ""
     dlg.show_available({"version": "9.9.9", "notes": "· 必须升级",
                         "mandatory": True})
     root.update()
     eq("强制态只有两个出口", _btn_texts(dlg), ["立即更新", "退出程序"])
-    os.remove(path)
+    # 上面这次渲染会经 required_min_version() 读缓存，可能已把它顺手清掉，
+    # 所以删除要容错（FileNotFoundError 属正常）。
+    try:
+        os.remove(path)
+    except OSError:
+        pass
     mgr._required = ""
 
     # ---------------------------------------------------------- W-06 长报错

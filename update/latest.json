@@ -1,12 +1,12 @@
 {
   "version": "4.1.10",
   "url": "https://github.com/zqCharlie/wengaotai/releases/download/v4.1.10/WengaoTai-4.1.10-win64.zip",
-  "sha256": "66deaf87e32d0c8d059df62d9b7e68d6a931134c3f9fa752462641e8f6ef54bc",
-  "size": 33596352,
+  "sha256": "3b813c75657a2809aefe7ecfc2dbfb69bf1866f9fa886cf41e186f212e44415a",
+  "size": 33595497,
   "exe": "文稿台.exe",
-  "notes": "修复以管理员身份运行时无法自动更新的问题：旧版一旦发现软件带着管理员权限，不管环境安不安全都拒绝更新，只提示「请以普通用户运行」，而这种账户下根本切不出普通用户，等于更新功能被彻底关死。现在改为先看实际环境——更新用的临时脚本一生成就立刻锁死访问权限，低权限程序改不动它，此时正常更新；只有既锁不住、目录又确实允许他人改写时才拒绝，并告诉你是哪个目录。附带修复「必须更新」提示退不掉、损坏 Word 文件预览卡死、更新说明看不全三个问题。",
+  "notes": "修复：更新检查会把普通更新误判为强制更新（首次启动即被要求必须升级），本次已修正；如遇旧版本提示必须升级，装好本版后即恢复正常。",
   "mandatory": false,
-  "published_at": "2026-12-24T09:20:00Z",
-  "signature": "3639c331ed1ad67fc5e238de7760d4113454815d63721c372d55090742f566a90cfd3e007ca11a4dc32298e0b9aa9d6eeee8bdd4cfce1a7973c6e7da50981207",
+  "published_at": "2026-12-25T00:30:00Z",
+  "signature": "964acb7d872ac3b3761d836b9db9a935f6f0921ee2a3449b7b035574630c8ddbeabce842ccbd5dbff10a3781fd7c9051a8e3d55f659454141a9b04a2ed8a340b",
   "key_id": "d45138d83305519a"
 }

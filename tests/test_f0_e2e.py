@@ -157,7 +157,7 @@ def main():
         ok("required_update.json 已写入", os.path.isfile(eq_path), eq_path)
         data = json.load(open(eq_path, encoding="utf-8"))
         ok("缓存 min_version = 9.9.9", data.get("min_version") == target, data)
-        ok("缓存 schema_version = 1", data.get("schema_version") == 1)
+        ok("缓存 schema_version 跟随常量", data.get("schema_version") == U._REQUIRED_SCHEMA)
         ok("缓存 source_version 有值", bool(data.get("source_version")))
         ok("mgr 已是强制态", mgr.is_mandatory())
         ok("弹出了 available 窗", len(shown) == 1)

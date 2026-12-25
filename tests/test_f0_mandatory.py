@@ -43,6 +43,24 @@ def eq(name, got, want):
     ok(name, got == want, "got=%r want=%r" % (got, want))
 
 
+def _next_version(base):
+    """推算一个**严格高于本机**的版本号。
+
+    断言里凡是要表达「版本比本机新」的地方，都必须用它，不许写死数字：
+    写死的版本号一旦升版就会变成「等于本机」，让 `x < x` 不成立的断言
+    侥幸通过——2026-12-24 的强制更新回归就是这么被盖住的。
+    """
+    parts = str(base).split(".")
+    try:
+        nums = [int(p) for p in parts[:3]]
+    except ValueError:
+        return "99.0.0"
+    while len(nums) < 3:
+        nums.append(0)
+    nums[-1] += 1
+    return ".".join(str(n) for n in nums)
+
+
 # ---------------------------------------------------------------- 版本工具
 def test_version_helpers():
     print("[1] 版本工具")
@@ -79,7 +97,7 @@ def test_cache():
     ok("写入 4.2.0 成功", mgr._save_required("4.2.0", "4.2.0"))
     ok("缓存文件存在", os.path.isfile(path))
     data = json.load(open(path, encoding="utf-8"))
-    eq("schema_version", data.get("schema_version"), 1)
+    eq("schema_version", data.get("schema_version"), U._REQUIRED_SCHEMA)
     eq("min_version", data.get("min_version"), "4.2.0")
     ok("saved_at 有值", bool(data.get("saved_at")))
     ok("无残留 .tmp", not os.path.isfile(path + ".tmp"))
@@ -99,7 +117,8 @@ def test_cache():
     ok("坏 JSON 不锁死用户", not mgr3.is_mandatory())
 
     # 版本号非法
-    json.dump({"schema_version": 1, "min_version": "abc"}, open(path, "w", encoding="utf-8"))
+    json.dump({"schema_version": U._REQUIRED_SCHEMA, "min_version": "abc"},
+              open(path, "w", encoding="utf-8"))
     eq("缓存里版本非法 → 空", mgr3.required_min_version(), "")
 
     # schema 不识
@@ -108,11 +127,29 @@ def test_cache():
     eq("schema 不识 → 空", mgr3.required_min_version(), "")
 
     # 当前版本已满足 → 自动清除
-    json.dump({"schema_version": 1, "min_version": "1.0.0"},
+    json.dump({"schema_version": U._REQUIRED_SCHEMA, "min_version": "1.0.0"},
               open(path, "w", encoding="utf-8"))
     mgr4 = U.UpdateManager(FakeApp(), log=lambda *a, **k: None)
     eq("已满足的旧要求 → 空", mgr4.required_min_version(), "")
     ok("已满足时缓存被清掉", not os.path.isfile(path))
+
+    # ---------------------------------------------------------------
+    # 2026-12-24 存量坏缓存自愈（schema 1 → 2）
+    #
+    # schema=1 期间，普通更新清单里「高于本机的 version」会被误写成最低版本
+    # 要求。已经中招的机器，缓存里就躺着 `{schema 1, min_version: <高于本机>}`。
+    # 如果只改落盘逻辑、不动 schema，`required_min_version()` 读到它照样
+    # 返回非空 → 启动继续弹强制窗，用户**永远出不来**（本机版本确实低于它，
+    # 没有自愈路径，只能重装）。
+    #
+    # 所以 schema 升到 2，旧缓存一律视为不可信并删除。这条断言就是验收该行为。
+    json.dump({"schema_version": 1, "min_version": "999.0.0",
+               "source_version": "999.0.0", "saved_at": "2026-12-24T09:32:18Z"},
+              open(path, "w", encoding="utf-8"))
+    mgr5 = U.UpdateManager(FakeApp(), log=lambda *a, **k: None)
+    eq("schema 1 坏缓存 → 不生效", mgr5.required_min_version(), "")
+    ok("schema 1 坏缓存 → 文件被删", not os.path.isfile(path))
+    ok("schema 1 坏缓存 → 不再强制", not mgr5.is_mandatory())
 
     # _clear_required 幂等
     mgr4._clear_required()
@@ -131,13 +168,20 @@ def test_remember():
     if os.path.isfile(path):
         os.remove(path)
 
+    # 「比本机新」的版本号一律推算，不写死（理由见 _next_version 的 docstring）
+    newer = _next_version(U.CFG.APP_VERSION)
+
     mgr._remember_manifest_mandatory({"version": "4.2.0", "mandatory": True,
                                       "min_version": "4.2.0"})
     eq("强制清单写入 min_version", mgr.required_min_version(), "4.2.0")
 
+    # 注意：这条**必须保留**，它跟 2026-12-24 那次修复不冲突。
+    # `mandatory=True` 说明清单自己已经声称「必须装」，此时 `min_version`
+    # 缺失用 `version` 兜底是正当的（不兜底就无从知道该拦到哪个版本）。
+    # 有问题的兜底在**非强制**分支——见下面「version 高于本机但未声明要求」。
     mgr._clear_required()
-    mgr._remember_manifest_mandatory({"version": "4.2.0", "mandatory": True})
-    eq("缺 min_version 用 version 兜底", mgr.required_min_version(), "4.2.0")
+    mgr._remember_manifest_mandatory({"version": newer, "mandatory": True})
+    eq("强制清单缺 min_version → 用 version 兜底", mgr.required_min_version(), newer)
 
     mgr._clear_required()
     mgr._remember_manifest_mandatory({"version": "1.0.0", "mandatory": True,
@@ -168,11 +212,34 @@ def test_remember():
     eq("厂商撤销强制（清单 min 4.0.0 已满足）→ 缓存让位", mgr.required_min_version(), "")
     ok("撤销后不再是强制态", not mgr.is_mandatory())
 
-    # 清单没声明 min_version 也不该拦人（它连要求都没说）
+    # ---------------------------------------------------------------
+    # 2026-12-24 三次修（严重回归的回归测试，务必保留）
+    #
+    # 场景：**普通更新清单（mandatory=false）、没有声明 min_version、
+    # version 高于本机**。这就是线上 4.1.10 清单的真实形态。
+    #
+    # 缺陷实现（`or _valid_version(manifest.get("version"))`）会在这条路径上
+    # `_save_required(version)`，把「最低支持版本」写进缓存；此后每次启动
+    # 都被 `startup()` 的 `show_checking(forced=True)` 抓住，弹
+    # 「当前版本低于最低支持版本 vX，强制更新」，按钮只剩
+    # 「立即更新 / 退出程序」——4.1.9 一开就废。
+    #
+    # ⚠️ 版本号必须**动态**取「比本机高一版」。这里原先写死 `version: "4.1.9"`，
+    # 那是当时的本机版本 → `4.1.9 < 4.1.9` 不成立 → 侥幸通过，把 bug 盖住了；
+    # 改成写死 `4.1.10` 只是把同一个坑挪到下一次升版（本机变 4.1.10 就又盖住）。
+    # 所以一律推算。
+    newer = _next_version(U.CFG.APP_VERSION)
     mgr._clear_required()
     mgr._save_required("99.0.0")
-    mgr._remember_manifest_mandatory({"version": "4.1.9", "mandatory": False})
-    eq("清单未声明要求 → 缓存让位", mgr.required_min_version(), "")
+    mgr._remember_manifest_mandatory({"version": newer, "mandatory": False})
+    eq("普通清单未声明 min_version（version=%s 高于本机）→ 缓存让位" % newer,
+       mgr.required_min_version(), "")
+    ok("普通清单不得制造强制态", not mgr.is_mandatory())
+
+    # 再追一层：缓存干净时的同一份清单，也不许落盘。
+    mgr._clear_required()
+    mgr._remember_manifest_mandatory({"version": newer, "mandatory": False})
+    eq("普通清单未声明 min_version → 不落盘", mgr.required_min_version(), "")
 
     mgr._clear_required()
     eq("clear 后为空", mgr.required_min_version(), "")
