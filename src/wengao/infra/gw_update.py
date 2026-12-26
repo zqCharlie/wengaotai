@@ -124,6 +124,228 @@ def _is_frozen():
     return bool(getattr(sys, "frozen", False))
 
 
+# ---------------------------------------------------------------- U06 分组说明
+# 报告 U06.2：清单新增可选字段 `notes_sections`：
+#   {"fix": ["..."], "new": ["..."], "security": ["..."]}
+# 键固定三个，组内是**字符串数组**（不带 `·`/序号前缀，由客户端统一格式化）。
+# 旧清单没有这个字段时走原来的 `_format_notes(notes)` 扁平渲染，一个字不改。
+
+NOTE_SECTION_KEYS = ("fix", "new", "security")
+NOTE_SECTION_NAMES = {"fix": "修复", "new": "新增", "security": "安全"}
+NOTE_ITEM_MAX_CHARS = 500
+NOTE_GROUP_MAX_ITEMS = 50
+
+
+def normalize_note_sections(raw):
+    """把 `notes_sections` 规整成固定顺序的分组列表（无 Tk，可单测）。
+
+    返回 `[("fix", "修复", ["..."]), ("new", "新增", [...]), ("security", "安全", [...])]`，
+    **只返回非空组**；三组全空/非法输入返回 `[]`（调用方据此回退 `notes`）。
+    每个条目先剥掉已有的 `·`/`•`/`1.`/`（1）` 前缀（复用 `_NOTE_MARK_RE`），
+    再按与 `_format_notes` 一致的规则去掉条尾分号；空条目丢弃。
+    未知键、非字符串条目、超长/超量一律丢弃（客户端容错，发布端另有硬校验）。
+    """
+    if not isinstance(raw, dict):
+        return []
+    out = []
+    for key in NOTE_SECTION_KEYS:
+        vals = raw.get(key)
+        if not isinstance(vals, (list, tuple)):
+            continue
+        items = []
+        for it in vals:
+            if not isinstance(it, str):
+                continue
+            s = _NOTE_MARK_RE.sub("", it).strip()
+            if s.endswith(("；", ";")):
+                s = s[:-1].rstrip()
+            if not s:
+                continue
+            if len(s) > NOTE_ITEM_MAX_CHARS:
+                s = s[:NOTE_ITEM_MAX_CHARS]
+            items.append(s)
+            if len(items) >= NOTE_GROUP_MAX_ITEMS:
+                break
+        if items:
+            out.append((key, NOTE_SECTION_NAMES[key], items))
+    return out
+
+
+# ---------------------------------------------------------------- U06 下载速率
+def speed_text(bps):
+    """速度文案：`0 KB/s` / `512 B/s` / `320 KB/s` / `2.1 MB/s`（1 位小数）。"""
+    if bps is None:
+        return ""
+    try:
+        n = float(bps)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return "0 KB/s"
+    if n < 1024:
+        return "%d B/s" % int(round(n))
+    if n >= 1024 * 1024:
+        return "%.1f MB/s" % (n / 1024.0 / 1024.0)
+    return "%.0f KB/s" % (n / 1024.0)
+
+
+def eta_text(seconds):
+    """剩余时间文案：`<1`→`不到 1 秒`；`<60`→`约 N 秒`；`<3600`→`约 N 分 M 秒`；
+    `≥3600`→`约 H 小时 M 分`。`None` 返回空串（不显示「剩余 --」）。"""
+    if seconds is None:
+        return ""
+    try:
+        s = int(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if s < 0:
+        s = 0
+    if s < 1:
+        return "不到 1 秒"
+    if s < 60:
+        return "约 %d 秒" % s
+    if s < 3600:
+        return "约 %d 分 %d 秒" % (s // 60, s % 60)
+    return "约 %d 小时 %d 分" % (s // 3600, (s % 3600) // 60)
+
+
+# ---------------------------------------------------------------- U06 进度文案
+# 下载界面两行标签的纯文本（无 Tk，便于单测）：
+#   第一行：`45% · 14.2 MB / 32.0 MB`，无 total → `已下载 14.2 MB`，完成 → `100% · 32.0 MB`
+#   第二行：`速度 2.1 MB/s · 剩余约 8 秒`，无 total → `速度 2.1 MB/s`，
+#           样本不足 → `正在计算下载速度`，停滞 → `速度 0 KB/s · 正在等待网络响应`
+RATE_CALC_TEXT = "正在计算下载速度"
+_RATE_MIN_INTERVAL = 0.25
+
+
+def pct_text(done, total):
+    """进度第一行。`total` 为 0 时不显示百分比（除以 0 毫无意义）。"""
+    try:
+        done = int(done or 0)
+        total = int(total or 0)
+    except (TypeError, ValueError):
+        done, total = 0, 0
+    if total > 0:
+        if done >= total:
+            return "100%% · %s" % _fmt_bytes(total)
+        return "%d%% · %s / %s" % (int(done * 100 / total),
+                                   _fmt_bytes(done), _fmt_bytes(total))
+    return "已下载 %s" % _fmt_bytes(done)
+
+
+def rate_text(snap):
+    """进度第二行。`snap` 是 `DownloadRate.update()` 的返回值；`None` → 计算中。"""
+    if not snap:
+        return RATE_CALC_TEXT
+    try:
+        total = int(snap.get("total") or 0)
+        done = int(snap.get("done") or 0)
+    except (TypeError, ValueError):
+        total, done = 0, 0
+    if snap.get("stalled"):
+        return "速度 0 KB/s · 正在等待网络响应"
+    sp = snap.get("speed_bps")
+    if sp is None:
+        return RATE_CALC_TEXT
+    txt = "速度 " + speed_text(sp)
+    eta = snap.get("eta_s")
+    finished = total > 0 and done >= total
+    # 无总大小 / 已下完 / 速度未知 → 不显示「剩余」（更不显示「剩余 --」）
+    if eta is not None and total > 0 and not finished:
+        et = eta_text(eta)
+        if et:
+            txt += " · 剩余" + et
+    return txt
+
+
+class DownloadRate:
+    """下载速度 / 剩余时间计量器（无 Tk，时间可注入，便于单测）。
+
+    报告 U06.3②：
+    - 采样窗口保留最近 `window`（3 秒）内的 `(monotonic, done)` 样本；
+    - 样本不足 2 个或跨度 `< min_span`（0.35s）→ `speed_bps=None`（显示「正在计算」）；
+    - 速度 = 窗口首尾 `Δbytes / Δt`，clamp ≥ 0；`done` 回退的异常样本丢弃；
+    - 最近一次字节增长距 `now` ≥ `stall_after`（2.0s）且未完成 → 停滞
+      （`speed_bps=0.0, eta_s=None, stalled=True`），收到新字节立即恢复；
+    - `total>0` 且速度 >0 且未完成 → `eta_s = ceil((total-done)/speed)`。
+    """
+
+    def __init__(self, window=3.0, min_span=0.35, stall_after=2.0):
+        self.window = float(window)
+        self.min_span = float(min_span)
+        self.stall_after = float(stall_after)
+        self.reset()
+
+    def reset(self):
+        self._samples = []          # [(t, done)]，按时间升序
+        self._last_t = None
+        self._last_done = 0
+        self._last_growth_t = None
+
+    def update(self, done, total=0, now=None):
+        """喂一个进度点，返回 snapshot：
+        `{"speed_bps", "eta_s", "stalled", "total", "done"}`。"""
+        t = time.monotonic() if now is None else float(now)
+        try:
+            done = int(done or 0)
+        except (TypeError, ValueError):
+            done = 0
+        try:
+            total = int(total or 0)
+        except (TypeError, ValueError):
+            total = 0
+
+        # done 回退（网络重试/服务端 Range 重置）——异常样本丢弃，不让速度变负
+        if self._last_done and done < self._last_done:
+            self._last_t = t
+            self._last_done = done
+            return self._snap(None, None, False, total, done)
+        if not self._samples:
+            self._last_growth_t = t
+        elif done > self._last_done:
+            self._last_growth_t = t
+        self._last_t = t
+        self._last_done = done
+
+        self._samples.append((t, done))
+        # 丢掉窗口外的老样本（至少留两个，否则 speed 永远算不出来）
+        keep_from = t - self.window
+        while len(self._samples) > 2 and self._samples[0][0] < keep_from:
+            self._samples.pop(0)
+
+        finished = total > 0 and done >= total
+        stalled = False
+        speed = None
+        if (self._last_growth_t is not None
+                and not finished
+                and (t - self._last_growth_t) >= self.stall_after):
+            stalled = True
+            speed = 0.0
+        elif len(self._samples) >= 2:
+            t0, d0 = self._samples[0]
+            t1, d1 = self._samples[-1]
+            span = t1 - t0
+            if span >= self.min_span:
+                speed = max(0.0, float(d1 - d0) / span)
+
+        eta = None
+        if not stalled and speed and speed > 0 and total > 0 and not finished:
+            try:
+                eta = int(-(-(total - done) // 1.0 / speed))     # ceil
+                if eta < 0:
+                    eta = 0
+            except Exception:
+                eta = None
+        elif finished:
+            eta = 0
+        return self._snap(speed, eta, stalled, total, done)
+
+    @staticmethod
+    def _snap(speed, eta, stalled, total, done):
+        return {"speed_bps": speed, "eta_s": eta, "stalled": bool(stalled),
+                "total": total, "done": done}
+
+
 # ---------------------------------------------------------------- F0 强制更新
 # 报告 F0 / 第 5 章 5.4.1：客户端侧的最低版本硬拦截。
 # 协议不新增字段——仍由 `app_updater` 消费清单的 `min_version` / `mandatory`，
@@ -201,9 +423,19 @@ class UpdateDialog:
         self._prog = (0, 0)
         self._canvas = None
         self._pct_lbl = None
+        # U06：第二行（速度 / 剩余时间）。与 `_pct_lbl` 一起在 `_build` 里建，
+        # `_clear` 里置 None，进入非下载态自然跟着消失。
+        self._rate_lbl = None
+        self._rate_meter = DownloadRate()
+        self._last_rate_at = 0.0
         self._progress_kind = None
         self._note_txt = None
         self._note_bar = None
+        # U04：当前态的主按钮（初始焦点 + 窗口级 <Return> 的目标）。
+        # `_clear` 会销毁它，所以这两个字段必须在这里先声明，
+        # 否则 `_build` 里第一句 `_clear()` 之后再读会 AttributeError。
+        self._primary_btn = None
+        self._return_busy = False
         # F0：强制态下 Esc / X / Alt+F4 都不得把主界面释放出来。
         # `_sheet_init` 默认把 <Escape> 绑成 win.destroy()，这里必须覆盖它。
         try:
@@ -259,8 +491,19 @@ class UpdateDialog:
                 pass
         self._canvas = None
         self._pct_lbl = None
+        self._rate_lbl = None
+        # U06：进入新下载 / 取消 / 失败 / 切换状态都要重新采样，
+        # 不能把上一轮的 `(t, done)` 当作本轮起点（第一帧就会算出假速度）。
+        try:
+            self._rate_meter.reset()
+        except Exception:
+            pass
+        self._last_rate_at = 0.0
         self._note_txt = None
         self._note_bar = None
+        # U04：旧的 primary 按钮马上要被 destroy，引用必须一起清，
+        # 否则 `_on_return` 在两次 _build 之间被触发会操作已销毁的控件。
+        self._primary_btn = None
 
     def _stop_anim(self):
         if self._anim_job is not None:
@@ -275,11 +518,16 @@ class UpdateDialog:
         return b
 
     def _build(self, kicker, heading, desc="", notes="", meta="", buttons=(),
-               progress_kind=None, mandatory=None, danger=False):
+               progress_kind=None, mandatory=None, danger=False,
+               notes_sections=None):
         """重画整张内容。buttons: [(text, cmd, level)]，按从右到左排。
 
         `mandatory=None` 时从 `mgr.is_mandatory()` 取值（F0）：强制态即使某个
         状态方法忘了显式传参，也不会漏掉「强制更新」徽标。
+
+        `notes_sections`（U06）：清单的可选分组说明 `{"fix": [...], ...}`。
+        非空时说明区按「修复 / 新增 / 安全」分组渲染，且**不再重复渲染 `notes`**；
+        为空/None/非法时照旧走 `notes` 的扁平列表（旧清单一个字不变）。
         """
         self._clear()
         if mandatory is None:
@@ -291,9 +539,18 @@ class UpdateDialog:
         # 底部按钮栏先占位，内容多了也不会把按钮顶掉
         bottom = tk.Frame(self.body, bg=paper)
         bottom.pack(side="bottom", fill="x", pady=(p(10), 0))
+        # U04（Batch10 10F）：原来整窗没有 focus_set、没有 <Return>，
+        # 打开更新窗后焦点停在 Toplevel 自身（实测 focus_get() 是 `.!toplevel`），
+        # 键盘用户必须手动 Tab 到按钮上才能动作。这里记下「主按钮」：
+        # `buttons` 里 level="primary" 的那颗（每个状态的主动作都是它）。
+        # 记下来而不是硬编码顺序——有些态主按钮在最右（立即更新），
+        # 有些态没有 primary（下载中 buttons=[]），不能假设位置。
+        primary_btn = None
         for text, cmd, level in reversed(list(buttons)):
             b = self._btn(bottom, text, cmd, level=level)
             b.pack(side="right", padx=(p(8), 0))
+            if level == "primary" and primary_btn is None:
+                primary_btn = b
         if kicker:
             tk.Label(self.body, text=kicker, font=self.app.f_ui_xs,
                      fg=pal["accent"], bg=paper, anchor="w").pack(fill="x")
@@ -309,8 +566,8 @@ class UpdateDialog:
             tk.Label(self.body, text=desc, font=self.app.f_ui_s, fg=pal["text"],
                      bg=paper, anchor="w", justify="left",
                      wraplength=p(500)).pack(fill="x", pady=(0, p(4)))
-        if notes:
-            self._note_area(notes)
+        if notes or normalize_note_sections(notes_sections):
+            self._note_area(notes, notes_sections)
         if meta:
             # 来源地址较长时，500 宽会折成两行把底部按钮顶掉；放宽到内容区全宽
             tk.Label(self.body, text=meta, font=self.app.f_ui_xs, fg=pal["text_muted"],
@@ -326,6 +583,14 @@ class UpdateDialog:
             self._pct_lbl = tk.Label(self.body, text="", font=self.app.f_ui_xs,
                                      fg=pal["text_muted"], bg=paper, anchor="w")
             self._pct_lbl.pack(fill="x")
+            if progress_kind == "determinate":
+                # U06.3③：下载态第二行（速度 / 剩余时间）。字号与颜色跟第一行
+                # 一致，anchor=w；其余确定态（无）与不确定态不建这一行。
+                self._rate_lbl = tk.Label(self.body, text=RATE_CALC_TEXT,
+                                          font=self.app.f_ui_xs,
+                                          fg=pal["text_muted"], bg=paper,
+                                          anchor="w")
+                self._rate_lbl.pack(fill="x")
         tip = tk.Frame(self.body, bg=paper)
         tip.pack(fill="both", expand=True)
         if progress_kind == "indeterminate":
@@ -336,13 +601,80 @@ class UpdateDialog:
         except Exception:
             pass
 
+        # ------------------------------------------------------ U04 初始焦点
+        # 必须在 _build **末尾**做：`self._clear()` 每次会销毁全部子控件重建，
+        # 焦点指向的 Button 也随之消失。所以每次重画完都要重新设一次，
+        # 放在建按钮当时设等于刚设完就被下一轮 _clear 清掉。
+        #
+        # 窗口级 <Return> 也一并绑，解决「焦点在别处（比如用户点了说明区）时
+        # 回车没反应」。按钮自己也有 <Return>（`_button` 里绑的），两级都在时
+        # Tk 先派给控件、不冒泡，所以不会触发两次；只在焦点不在任何按钮上时，
+        # 才由窗口级兜住。这就是"恰好触发一次"的机制。
+        self._primary_btn = primary_btn
+        if primary_btn is not None:
+            try:
+                primary_btn.focus_set()
+            except Exception:
+                pass
+            try:
+                # 解绑旧的再绑，避免多次 _build 后叠出多个处理函数（会重复触发）
+                self.win.unbind("<Return>")
+                self.win.bind("<Return>", self._on_return)
+            except Exception:
+                pass
+        else:
+            # 没有主按钮的态（下载/解压/安装中）：回车不该有任何副作用，
+            # 但也别留着上一轮绑的旧处理函数去触发已经不存在的动作。
+            try:
+                self.win.unbind("<Return>")
+            except Exception:
+                pass
+
+    def _on_return(self, event=None):
+        """窗口级回车：等同点主按钮。带防重入。
+
+        防重入的理由：这个动作会触发下载/安装，中途 `_build` 会重建按钮，
+        连点两下回车可能进两次。`_return_firing` 在动作执行前置位，
+        动作本身（cancel/install）都是异步起线程的，设进去就下不来——
+        所以用「按窗口当前主按钮」的方式判重，换态后自然允许下一次。
+        """
+        if getattr(self, "_return_busy", False):
+            return "break"
+        b = getattr(self, "_primary_btn", None)
+        if b is None:
+            return "break"
+        # 按钮已禁用（比如正在忙）就不该响应回车
+        try:
+            g = getattr(b, "_gw", None) or {}
+            if not g.get("enabled", True) or g.get("busy"):
+                return "break"
+        except Exception:
+            pass
+        self._return_busy = True
+        try:
+            self.app._btn_activate(b)
+        except Exception:
+            try:
+                b.event_generate("<ButtonRelease-1>")
+            except Exception:
+                pass
+        finally:
+            # 下一轮 _build 会换掉 _primary_btn；这里只解本轮的锁。
+            # 用 after_idle 而不是立即解——立即解会让同一次按键产生的
+            # 两次回调（窗口级 + 按钮级）都放行。
+            try:
+                self.win.after_idle(lambda: setattr(self, "_return_busy", False))
+            except Exception:
+                self._return_busy = False
+        return "break"
+
     # ------------------------------------------------------------ 说明区（T09）
     def _note_max_h(self):
         """说明区的最大高度（物理像素）。矮屏再压一档，保证 meta 与按钮都在。"""
         p = self.app.px
         return p(120 if getattr(self.app, "_short", False) else 170)
 
-    def _note_area(self, notes):
+    def _note_area(self, notes, notes_sections=None):
         """T09：可滚动的只读说明区，替代原来「6 逻辑行 + 静默 …」的截断。
 
         为什么用 `Text` 而不是 `Canvas + Label`：
@@ -374,7 +706,12 @@ class UpdateDialog:
                       font=self.app.f_ui_s, cursor="arrow", height=1,
                       padx=0, pady=0, spacing1=0, spacing3=p(3))
         txt.pack(fill="both", expand=True)
-        txt.insert("1.0", notes)
+        groups = normalize_note_sections(notes_sections)
+        if groups:
+            self._fill_sections(txt, groups)
+        else:
+            # 旧清单：与原实现逐字一致（T09 的 45 项判据就靠这条不变）
+            txt.insert("1.0", notes)
         txt.configure(state="disabled")
         bar = None
         try:
@@ -416,6 +753,71 @@ class UpdateDialog:
                         % (type(exc).__name__, exc), "dim")
             except Exception:
                 pass
+
+    def _note_palette(self):
+        """分组标题的三套颜色（U06.2②，固定用主题令牌，不写死色值）。
+
+        为什么不能直接 `pal["accent"|"ok"|"danger"]`：实测在 `dark` / `glass` /
+        `one` 等主题里，这三个强色铺在说明区底 `surface2` 上对比度只有
+        2.4–3.7:1，低于 WCAG AA 正文门槛 4.5:1（分组标题是 12px 加粗正文）。
+        按报告允许的「通过调整令牌/字重解决」：先用原令牌，若对 `surface2`
+        的对比度不足 4.5 就与正文色 `text` 按 0.7 逐步混合，直到达标或降到
+        0.05 为止；`hc` 已经是纯黑白，天然空闲。返回
+        `{"fix": hex, "new": hex, "security": hex}`。
+        """
+        pal = self._pal()
+        base = pal.get("surface2") or pal.get("paper") or ""
+        body = pal.get("text") or ""
+        out = {}
+        for key, token in (("fix", "accent"), ("new", "ok"),
+                           ("security", "danger")):
+            col = pal.get(token)
+            if not col or not base or not body:
+                out[key] = col or body
+                continue
+            try:
+                hot = TOK.contrast_ratio(col, base) < 4.5
+            except Exception:
+                hot = False
+            t = 0.7
+            while hot and t > 0.05:
+                col = TOK.lerp_color(col, body, t)
+                try:
+                    hot = TOK.contrast_ratio(col, base) < 4.5
+                except Exception:
+                    break
+                t *= 0.7
+            out[key] = col
+        return out
+
+    def _fill_sections(self, txt, groups):
+        """把分组说明写进只读 `Text`（U06.2②）。
+
+        结构（每组）：
+            修复（3）          ← 标题：加粗 + 语义色；括号内数字用 text_muted
+            · 条目一
+            · 条目二
+            （空行）
+        组间空一行；空组不出现在 `groups` 里（`normalize_note_sections`
+        已经滤掉）。标题行末加一个换行，条目行末也加换行——`Text` 的
+        `spacing3` 会给每行加行距，所以不用再手工插空行来控制间距，
+        组间空行只插一个 "\n" 即可。
+        """
+        pal = self._pal()
+        p = self.app.px
+        colors = self._note_palette()
+        bold = app_font(self.app, 12, True)
+        txt.tag_configure("ns_title", foreground=pal["text"], font=bold)
+        txt.tag_configure("ns_num", foreground=pal["text_muted"], font=bold)
+        txt.tag_configure("ns_item", foreground=pal["text"])
+        for idx, (key, name, items) in enumerate(groups):
+            if idx:
+                txt.insert("end", "\n")            # 组间空一行
+            txt.insert("end", name, ("ns_title",))
+            txt.insert("end", "（%d）" % len(items), ("ns_num",))
+            txt.insert("end", "\n")
+            for it in items:
+                txt.insert("end", "· " + it + "\n", ("ns_item",))
 
     def _fit_note_height(self, txt):
         """把说明区高度收到「内容实际高度」，上限 `_note_max_h()`（像素）。
@@ -516,6 +918,28 @@ class UpdateDialog:
                         buttons=[("取消", self.close, "text")])
         self._set_pct("")
 
+    def _set_rate(self, done, total, force=False):
+        """喂一个进度点到 `DownloadRate`，按 250 ms 节流刷第二行（U06.3③）。
+
+        采样**每次都做**（否则窗口内样本不全，速度永远算不准）；只是
+        `configure(text=...)` 最多 250 ms 一次，避免数字来回跳。
+        `force=True` 时不看节流（首次构建 / 下载完成那一刻要立刻出结果）。
+        """
+        if self._rate_lbl is None:
+            return
+        try:
+            snap = self._rate_meter.update(done, total)
+        except Exception:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_rate_at) < _RATE_MIN_INTERVAL:
+            return
+        self._last_rate_at = now
+        try:
+            self._rate_lbl.configure(text=rate_text(snap))
+        except Exception:
+            pass
+
     def _set_pct(self, text):
         if self._pct_lbl is not None:
             try:
@@ -558,6 +982,10 @@ class UpdateDialog:
         meta_bits = []
         if size:
             meta_bits.append("更新包 %s" % _fmt_bytes(size))
+        else:
+            # U06.3①：size 缺失或为 0 时不再静默省略——用户至少要能看出
+            # 「包大小信息缺失」，而不是以为更新包没有大小这回事。
+            meta_bits.append("更新包大小未知")
         mandatory = bool(manifest.get("mandatory")) or bool(self.mgr.required_min_version())
         req = self.mgr.required_min_version()
         if mandatory:
@@ -576,7 +1004,9 @@ class UpdateDialog:
         if not _is_frozen():
             desc += "\n（源码模式仅支持下载，自动安装请使用打包后的 EXE。）"
         self._build("", "发现新版本 v%s" % new, desc=desc, notes=notes,
-                    meta="  ·  ".join(meta_bits), buttons=btns, mandatory=mandatory)
+                    meta="  ·  ".join(meta_bits), buttons=btns,
+                    mandatory=mandatory,
+                    notes_sections=manifest.get("notes_sections"))
 
     def show_blocked(self, reason):
         """`_update_guard` 拦截：强制态下不许「知道了」了事，只能先导出或退出。"""
@@ -604,11 +1034,8 @@ class UpdateDialog:
             if stage == "downloading":
                 self._prog = (done, total)
                 self._draw_bar()
-                pct = 0 if not total else int(done * 100 / total)
-                txt = "%d%%" % pct
-                if total:
-                    txt += "  ·  %s / %s" % (_fmt_bytes(done), _fmt_bytes(total))
-                self._set_pct(txt)
+                self._set_pct(pct_text(done, total))
+                self._set_rate(done, total)
             return
         self._stage = stage
         self._prog = (done, total)
@@ -622,11 +1049,8 @@ class UpdateDialog:
                         buttons=[("取消下载", self.mgr.cancel_download, "text")])
             self._prog = (done, total)
             self._draw_bar()
-            if total:
-                pct = int(done * 100 / total)
-                self._set_pct("%d%%  ·  %s / %s" % (pct, _fmt_bytes(done), _fmt_bytes(total)))
-            else:
-                self._set_pct("准备下载…")
+            self._set_pct(pct_text(done, total))
+            self._set_rate(done, total, force=True)
         elif stage == "verifying":
             self._build("", "正在校验更新包…",
                         desc="正在校验文件完整性，请勿关闭程序。",
@@ -710,6 +1134,7 @@ class UpdateManager:
         self._startup_check_pending = False
         self._last_action = "check"
         self._last_progress_at = 0.0
+        self._size_mismatch_logged = False
         self._shutting = False
         self._required = ""
 
@@ -1344,6 +1769,7 @@ class UpdateManager:
         self.state = "downloading"
         self._last_action = "install"
         self._cancel.clear()
+        self._size_mismatch_logged = False
         self._ensure_dialog()
         size = self._manifest.get("size") or 0
         self.dialog.show_progress("downloading", 0, size)
@@ -1370,6 +1796,30 @@ class UpdateManager:
         self._thread.start()
 
     def _on_progress(self, done, total):
+        # U06.3①：HTTP 流没给 Content-Length（total=0）时回退用清单里的 size，
+        # 否则界面永远显示「已下载 x MB」而算不出百分比与剩余时间。
+        # 这里仍在下载线程，只改局部变量并入队——**不碰任何 Tk 控件**。
+        try:
+            done = int(done or 0)
+            total = int(total or 0)
+        except (TypeError, ValueError):
+            done, total = 0, 0
+        if not total:
+            total = int((self._manifest or {}).get("size") or 0)
+        # HTTP 实际 total 与 manifest.size 差 >1% 时记一条 warn（不改变 UI，
+        # 界面以实际下载流为准）。只在首次看到 total 时记一次，免得刷屏。
+        try:
+            m_size = int((self._manifest or {}).get("size") or 0)
+        except Exception:
+            m_size = 0
+        if m_size > 0 and total > 0 and abs(total - m_size) > m_size * 0.01:
+            if not getattr(self, "_size_mismatch_logged", False):
+                self._size_mismatch_logged = True
+                try:
+                    self.log("更新包大小与清单不一致：下载流 total=%d，清单 size=%d，"
+                             "以实际下载流为准" % (total, m_size), "warn")
+                except Exception:
+                    pass
         now = time.monotonic()
         if now - self._last_progress_at > 0.06 or (total and done >= total):
             self._last_progress_at = now

@@ -46,20 +46,33 @@ rule_datas = [(_rel(p), 'rules') for p in RULE_FILES]
 # v4.1.9 分包后 src/ 下多了一层 wengao/：pathex 仍指 src/（入口是 src/main.py，
 # 它 import wengao.*）。子包里的模块是「动态可见」的，PyInstaller 靠静态分析
 # 追不全，尤其 gw_pdf3 / gw_geom 这类只在函数内部按需 import 的，所以显式列出。
+# 这份清单必须与 src/wengao/*/ 下的 .py 一一对应：
+# 少一个 → 该模块只在漏打包的 exe 里「ModuleNotFound」（源码跑得通、exe 跑不通）；
+# 多一个 → 构建时报 `ERROR: Hidden import 'xxx' not found`，但 PyInstaller 仍然
+# 继续产出 exe，很容易把这条 ERROR 当噪声忽略掉（2026-12-26 就撞上过：gw_job 早
+# 已搬到 app/ 层，ui/ 那份早没了）。tests/test_repo_shape.py 第七节有磁盘核对闸门。
 WENGAO_MODULES = [
-    'wengao.infra.gw_config', 'wengao.infra.gw_paths', 'wengao.infra.gw_tokens',
-    'wengao.infra.gw_log', 'wengao.infra.gw_journal', 'wengao.infra.gw_migrate',
-    'wengao.infra.gw_motion', 'wengao.infra.gw_geomui', 'wengao.infra.gw_update',
-    'wengao.infra.gw_update_config', 'wengao.infra.app_updater',
-    'wengao.doc.gw_engine', 'wengao.doc.gw_docx', 'wengao.doc.gw_parse',
-    'wengao.doc.gw_layout', 'wengao.doc.gw_title', 'wengao.doc.gw_measure',
-    'wengao.doc.gw_kinds', 'wengao.doc.gw_paginate', 'wengao.doc.gw_paint',
+    # infra（15）
+    'wengao.infra.app_updater', 'wengao.infra.gw_atomic', 'wengao.infra.gw_config',
+    'wengao.infra.gw_geomui', 'wengao.infra.gw_journal', 'wengao.infra.gw_log',
+    'wengao.infra.gw_migrate', 'wengao.infra.gw_motion', 'wengao.infra.gw_naming',
+    'wengao.infra.gw_paths', 'wengao.infra.gw_perf', 'wengao.infra.gw_settings',
+    'wengao.infra.gw_tokens', 'wengao.infra.gw_update', 'wengao.infra.gw_update_config',
+    # doc（13）
+    'wengao.doc.gw_conv', 'wengao.doc.gw_docx', 'wengao.doc.gw_engine',
+    'wengao.doc.gw_kinds', 'wengao.doc.gw_layout', 'wengao.doc.gw_measure',
+    'wengao.doc.gw_paginate', 'wengao.doc.gw_paint', 'wengao.doc.gw_parse',
     'wengao.doc.gw_pdf', 'wengao.doc.gw_pdf3', 'wengao.doc.gw_rules',
-    'wengao.check.gw_check', 'wengao.check.gw_geom', 'wengao.check.gw_diag',
-    'wengao.check.gw_fix',
-    'wengao.ui.gw_ui', 'wengao.ui.gw_manual', 'wengao.ui.gw_preview',
-    'wengao.ui.gw_stepper', 'wengao.ui.gw_wizard', 'wengao.ui.gw_job',
-    'wengao.ui.gw_icons',
+    'wengao.doc.gw_title',
+    # check（4）
+    'wengao.check.gw_check', 'wengao.check.gw_diag', 'wengao.check.gw_fix',
+    'wengao.check.gw_geom',
+    # app（3，O21 起的业务编排层）
+    'wengao.app.gw_job', 'wengao.app.gw_task', 'wengao.app.gw_taskrun',
+    # ui（7）
+    'wengao.ui.gw_icons', 'wengao.ui.gw_manual', 'wengao.ui.gw_preview',
+    'wengao.ui.gw_stepper', 'wengao.ui.gw_taskui', 'wengao.ui.gw_ui',
+    'wengao.ui.gw_wizard',
 ]
 
 a = Analysis(

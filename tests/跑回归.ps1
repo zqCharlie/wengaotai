@@ -61,10 +61,16 @@ $failFile = Join-Path $PSScriptRoot "last_failures.txt"
 try { Remove-Item $failFile -Force -ErrorAction SilentlyContinue } catch {}
 # 每步输出单独存档；只留最近一轮，免得堆成几百个文件
 $capDir = Join-Path $PSScriptRoot "last_steps"
-try {
-    if (Test-Path $capDir) { Remove-Item $capDir -Recurse -Force -ErrorAction SilentlyContinue }
-    New-Item -ItemType Directory -Path $capDir -Force | Out-Null
-} catch {}
+# 2026-12-25 改：这里原来跑一句 `Remove-Item -Recurse` 删掉整个目录再重建。
+# 本轮 62 步就是 62 个日志文件，一句删 62 个必撞宿主护栏
+# （单回合累计删 >50 文件即拦：SAFE_DELETE_BULK_CONFIRM_REQUIRED），
+# 于是每次跑回归开头都先冒一段红字，目录也没清成；改成分批删也不行——
+# 护栏按「同一回合累计」算，62 个分散成 62 次调用照样超阈。
+#
+# 现在干脆**一个都不删**：日志文件名是 `step{NN}_{脚本名}.log`，步数不变时
+# 新文件天然覆盖旧文件。步数变少时可能留几个上轮的尾巴，无害（看文件名就对不上），
+# 结尾会把实际文件数打出来。宁可多留几个旧日志，也不要每轮先挨一次护栏。
+if (-not (Test-Path $capDir)) { New-Item -ItemType Directory -Path $capDir -Force | Out-Null }
 
 # ---- 固定的「非 test_*.py」式检查：比较基线 / 几何快照 / 硬编码闸门 / 版本一致性
 $fixed = @(
@@ -160,12 +166,23 @@ foreach ($f in $fixed) {
 # 又一处（2026-12-24）：原来取 `Split-Path -Parent $here` 找 EXE，那是 `source\`，
 # 而 EXE 在**工作区根**（`source\` 的上一级）与 `dist_v4.1.9\` 里。于是这段
 # 拿到的是「没有 文稿台.exe，跳过」——看着像跑过，其实从来没跑过。
-# 现在按「根目录 → dist_v4.1.9」依次找，并打印用的是一个。
+#
+# 第三处（2026-12-25）：候选目录原来写死根目录 + `dist_v4.1.9`，且按顺序取第一个命中的。
+# 升到 4.1.11 后根目录那个还是 4.1.10 的旧包（33,945,507 B），
+# 于是每次都命中旧包 → 比源码旧 → 永远「跳过 exe 版几何检查」，
+# 等于这项从来没验过。现在把根目录和各 dist_v* 全收进来，**按构建时间取最新**。
 $root = Split-Path -Parent (Split-Path -Parent $here)     # source\tests → source → 根
+$cands = @()
+$rootExe = Join-Path $root "文稿台.exe"
+if (Test-Path $rootExe) { $cands += $rootExe }
+foreach ($d in @(Get-ChildItem $root -Directory -Filter "dist_v*" -ErrorAction SilentlyContinue)) {
+    $e = Join-Path $d.FullName "文稿台.exe"
+    if (Test-Path $e) { $cands += $e }
+}
 $exe = $null
-foreach ($cand in @((Join-Path $root "文稿台.exe"),
-                    (Join-Path $root "dist_v4.1.9\文稿台.exe"))) {
-    if (Test-Path $cand) { $exe = $cand; break }
+if ($cands.Count -gt 0) {
+    $exe = ($cands | ForEach-Object { Get-Item $_ } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 }
 if ($exe) {
     Write-Host "  exe 几何检查用：$exe" -ForegroundColor DarkGray

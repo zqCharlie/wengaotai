@@ -45,6 +45,49 @@ def lines(txt):
     return int(txt.index("end-1c").split(".")[0])
 
 
+def settle(root, widget, want=None, tries=15):
+    """反复 update 直到滚动位置稳定（或达到 want），返回最终的 yview。
+
+    ── 为什么需要它（2026-12-25：全量回归里红过、单跑永远绿）───────────────
+    `yview_moveto(0.0)` 之后只做**一次** `root.update()` 不够：Text 内容有
+    1000 行时，Tk 要经过多轮事件循环才把滚动位置真正落到 0.0。单跑时机器空闲、
+    一轮就到位；全量回归里前面几十个用例刚跑完、负载高，一轮只滚到 **0.996**，
+    于是 `yview()[0] < 0.05` 假红——**这不是产品缺陷，是断言等得不够**。
+
+    做法：连续 update，直到相邻两次读数不再变化；给了 `want` 时，连续 2 次
+    达标就提前返回（快机器不白等）。最多 `tries` 轮，慢机器也不会无限拖。
+
+    **坑 1**：`want` 没达标时，绝对不能因为"读数没变"就提前退出。
+    第一版就是那样写的，结果滚动停在 0.996 时连着两轮读数相同 →
+    第 2 轮就 return 了，等于没等。读数是 0.996 而不是 0.0，本身就说明
+    **还没稳定完**；"没变化"只在达标之后才意味着"稳住了"。
+
+    **坑 2（更要命）**：判"到末尾"不能用 `yview()[1] > 0.9`。1000 行内容的
+    可视窗口只占约 **0.004**，渲染完成后 `yview()` 是 `(0.0, 0.004)` 这种
+    形式，`[1]` 永远到不了 0.9。最初 `_slide_log(True)` 之后读到
+    `(0.996, 1.0)` 是**尚未渲染完成的暂态值**——原断言 `yv[1] > 0.9` 其实是
+    被这个假值喂绿的，一旦老老实实等渲染完成反而变红（本次就撞上了）。
+    正确判据是"窗口底边贴到内容底边"：`yview()[1] >= 0.999`。
+    """
+    last = None
+    hit = 0
+    for _ in range(tries):
+        root.update()
+        yv = widget.yview()
+        if want is not None:
+            good = (want == "top" and yv[0] <= 0.001) or \
+                   (want == "end" and yv[1] >= 0.999)
+            hit = hit + 1 if good else 0
+            if hit >= 2:
+                return yv
+            last = yv
+            continue            # 未达标：直接等下一轮，不看"有没有变化"
+        if yv == last:
+            return yv
+        last = yv
+    return last if last is not None else widget.yview()
+
+
 def main():
     # 隔离设置与日志目录，别写进用户的 data/
     M._settings_file = lambda: os.path.join(_TMP, "settings.json")
@@ -96,15 +139,17 @@ def main():
        body.splitlines()[-1][:40] if body.splitlines() else "")
     ok("滑动条已挂上", isinstance(app.log_bar, UI.ThinBar), type(app.log_bar))
 
-    # 默认定位末尾
+    # 默认定位末尾。判据是"窗口底边贴到内容底边"（yview[1] 到 1.0），
+    # **不是** yview[1] > 0.9——1000 行内容窗口只占 0.004，见 settle 的坑 2。
     app._slide_log(True)
-    root.update()
-    yv = app.log.yview()
-    ok("展开后默认定位末尾", yv[1] > 0.9, str(yv))
-    # 能回看
+    yv = settle(root, app.log, want="end")
+    ok("展开后默认定位末尾", yv[1] >= 0.999, str(yv))
+    ok("（防呆）可视窗口占比很小，说明确实是长内容",
+       (yv[1] - yv[0]) < 0.5, "窗口占 %r" % (yv[1] - yv[0],))
+    # 能回看（等滚动真正落到 0.0）
     app.log.yview_moveto(0.0)
-    root.update()
-    ok("能向上滚回开头", app.log.yview()[0] < 0.05, str(app.log.yview()))
+    yv = settle(root, app.log, want="top")
+    ok("能向上滚回开头", yv[0] <= 0.001, str(yv))
 
     # ---------------------------------------------------------------- L-03 开关与高度
     print("[3] L-03 开关与高度")

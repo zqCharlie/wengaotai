@@ -116,7 +116,7 @@ rec("有统一的工具窗规范 helper",
 rec("helper 负责解 transient",
     'win.transient("")' in main_src)
 rec("helper 负责双击头部最大化",
-    'w.bind("<Double-Button-1>", toggle' in main_src)
+    'head.bind("<Double-Button-1>", toggle' in main_src)
 rec("helper 支持 F11",
     'win.bind("<F11>", toggle)' in main_src)
 rec("规则窗接入统一 helper",
@@ -138,8 +138,11 @@ rec("记忆尺寸只在 normal 态记录（最大化不污染）",
     'if str(win.state()) == "normal":' in main_src)
 rec("手册头部不再用「最大化 ⤢」文字标签",
     "最大化 ⤢" not in manual_code and "还原 ⤡" not in manual_code)
-rec("手册头部改用统一图标按钮",
-    'app.icon_btn(head, "maximize"' in manual_src)
+rec("手册窗内不再有最大化图标按钮（标题栏已有系统那颗）",
+    'app.icon_btn(head, "maximize"' not in manual_src
+    and "zoom_btn" not in manual_src and "_sync_max_btn" not in manual_src)
+rec("main.py 不再造窗内最大化图标按钮（_zoom_btn 已移除）",
+    "_zoom_btn" not in main_src)
 
 # ---------------------------------------------------------------- S12 图标层
 print("\n[三] S12 图标层：无硬编码色、24 网格、三风格")
@@ -301,20 +304,35 @@ rec("设置窗下限为 680×520 设计像素",
 rec("设置窗宽度落在 780（不被阶梯吸附成 760）",
     sw.winfo_width() in (780, app.px(780)), sw.winfo_width())
 zb = getattr(sw, "_zoom_btn", None)
-rec("设置窗头部有图标按钮", zb is not None and zb.winfo_exists())
-rec("头部按钮初始为 maximize", zb is not None and zb.icon() == "maximize")
+rec("设置窗内不再有最大化图标按钮（2026-12-26 改）", zb is None)
 rec("设置窗绑定了 F11", bool(sw.bind("<F11>")))
-# 最大化 → 图标变 restore → 还原回原位
+# 最大化 → 还原回原位（原来用 `_zoom_btn.invoke()` 触发还原；按钮已移除，
+# 改走与按钮同一个 toggle：再按一次 F11 的绑定脚本）
 before = (sw.winfo_width(), sw.winfo_height(), sw.winfo_x(), sw.winfo_y())
 sw.state("zoomed")
 pump(3)
 rec("最大化后状态为 zoomed", sw.state() == "zoomed")
-rec("最大化后图标切到 restore", zb.icon() == "restore", zb.icon())
-sw._zoom_btn.invoke()
-pump(3)
+_f11 = sw.bind("<F11>")
+_f11_ran = bool(_f11)
+if _f11:
+    try:
+        # 绑定脚本里带 %# %b %w … 占位符，直接 eval 不会替换（回调拿错参数被 catch 吞掉）；
+        # 必须像 test_taskui_shell.py 那样先替掉再 eval。
+        _s = _f11
+        for _k, _v in (("#", 0), ("b", 0), ("f", 0), ("h", 0), ("k", 65480),
+                       ("s", 0), ("t", 0), ("x", 0), ("y", 0), ("A", "??"),
+                       ("E", 0), ("K", "??"), ("N", "F11"), ("T", 0),
+                       ("X", 0), ("Y", 0), ("D", 0)):
+            _s = _s.replace("%" + _k, str(_v))
+        _s = _s.replace("%w", str(sw)).replace("%W", str(sw))
+        sw.tk.eval("catch {%s} __r; set __r" % _s)
+    except Exception:
+        _f11_ran = False
+    pump(3)
+rec("F11 能切回 normal（窗口状态回到非最大化）", _f11_ran and sw.state() != "zoomed",
+    sw.state())
 after = (sw.winfo_width(), sw.winfo_height(), sw.winfo_x(), sw.winfo_y())
 rec("还原后回到原尺寸与位置", after == before, "%s → %s" % (before, after))
-rec("还原后图标切回 maximize", zb.icon() == "maximize")
 app.close_settings()
 pump(2)
 

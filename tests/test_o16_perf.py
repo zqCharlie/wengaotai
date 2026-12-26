@@ -355,6 +355,8 @@ def main():
     base200 = {"cases": {"check_200p": {"median": 5.75, "min": 5.49},
                          "check_small": {"median": 1.0, "min": 1.0}},
                "calib": {"seconds": 0.10}}
+    base_small = {"cases": {"format_small": {"median": 0.577, "min": 0.568}},
+                  "calib": {"seconds": 0.10}}
     tight = {"_calib": 1.0, "_free_mem_mb": 800,
              "check_200p": row(9.2, min=9.2)}
     got = B.compare_to_baseline(tight, base200, bud)
@@ -366,11 +368,42 @@ def main():
              "check_200p": row(9.2, min=9.2)}
     got = B.compare_to_baseline(roomy, base200, bud)
     eq("可用内存 8GB 时同样的 1.6 倍照样 block", got[0][2], "block")
-    # 小稿项不受这条影响：几十毫秒的操作，内存压力影响不到
+    # ---- 小稿项：2026-12-25 翻转口径
+    # 这里原来断言「小稿项不吃这个降级（该 block 还是 block）」，理由是
+    # 「几十毫秒的操作，内存压力影响不到它」。这个前提**被实测推翻了**：
+    #   · 基线 format_small 是 0.577s，早不是几十毫秒；
+    #   · 可用内存 1574MB 时同一份 21 段小稿跑出 0.70/0.77/1.02s，
+    #     内存宽裕时是 0.274s —— 差 3 倍，还每次采样都差很多。
+    # 排版小稿也要建 docx 的 Document 树再落盘，换页压力确实影响它。
+    # 所以小稿现在**也在**降级名单里（MEM_SENSITIVE_KEYS 含 check_small /
+    # format_small），断言跟着改成「同样降级」。
     tight_small = {"_calib": 1.0, "_free_mem_mb": 800,
-                   "check_small": row(3.0, min=3.0)}
-    got = B.compare_to_baseline(tight_small, base200, bud)
-    eq("小稿项不吃这个降级（该 block 还是 block）", got[0][2], "block")
+                   "format_small": row(3.0, min=3.0)}
+    got = B.compare_to_baseline(tight_small, base_small, bud)
+    eq("内存 800MB、排版小稿慢 3 倍 → 也只记录不判红", got[0][2], "ok")
+    true("小稿的说明也写明是内存不够",
+         "可用内存仅" in got[0][3] and "只记录不判红" in got[0][3], got[0][3])
+    # 小耗时分支（基线 < abs_floor 0.1s）也必须走同一个出口。
+    # 这是上面那个「两处内联」bug 的回归点：check_small 基线 51ms，
+    # 判完就 continue，豁免写在它下面等于没写；实测 0.051→0.300 照样 block。
+    base_tiny = {"cases": {"check_small": {"median": 0.051, "min": 0.051}}}
+    tight_tiny = {"_calib": 1.0, "_free_mem_mb": 800,
+                  "check_small": row(0.300, min=0.300)}
+    got = B.compare_to_baseline(tight_tiny, base_tiny, bud)
+    eq("小耗时分支（51ms 基线）在内存吃紧时也降级（豁免不是空承诺）",
+       got[0][2], "ok")
+    # 降级只在「真吃紧 + 在名单里」；内存够时小稿照样判红，不能变免死金牌
+    roomy_small = {"_calib": 1.0, "_free_mem_mb": 8000,
+                   "format_small": row(3.0, min=3.0)}
+    got = B.compare_to_baseline(roomy_small, base_small, bud)
+    eq("可用内存 8GB 时小稿慢 3 倍照样 block", got[0][2], "block")
+    # 名单外的项不受影响（重启类 / 纯启动项与内存压力关系小）
+    other = {"_calib": 1.0, "_free_mem_mb": 800,
+             "cold_start_to_window": row(9.0, min=9.0)}
+    got = B.compare_to_baseline(
+        other, {"cases": {"cold_start_to_window": {"median": 1.0, "min": 1.0}}}, bud)
+    eq("不在 MEM_SENSITIVE_KEYS 里的项不降级（仍按原口径判）",
+       got[0][2], "block")
     # 探测不到内存时不降级（不瞎猜）
     unknown = {"_calib": 1.0, "check_200p": row(9.2, min=9.2)}
     got = B.compare_to_baseline(unknown, base200, bud)

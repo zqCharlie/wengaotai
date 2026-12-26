@@ -136,18 +136,96 @@ def _note_visible(dlg):
         return None
 
 
+def _wait_mapped(win, root, timeout_ms=1500):
+    """等窗口真正映射出来，返回是否成功。
+
+    2026-12-25 加：这里原来直接读 `win.geometry()` 和控件 `winfo_height()`。
+    单跑时窗口立刻映射，一切正常；但整轮回归跑在第 50 步时，前面几十个
+    Tk 窗口/主题重建还压在一起，映射会滞后几拍，于是读到 Tk 的未映射占位值——
+    `geometry()` 返回 `1x1+-31658+-31859`（Windows 最小化哨兵坐标），
+    控件 `winfo_height()` 返回 1。表现是三条互不相干的断言同时红：
+      · 「短说明不出现滚动条色块」—— 高度=1，`rows*lh > 1` 恒真，误判为可滚；
+      · 「窗口 700 宽」/「窗口高度 >= 470」—— `1x1+-...` 前缀对不上。
+    这三条其实是**同一个环境前提没成立**，不是三个产品缺陷。
+    """
+    step = 60
+    waited = 0
+    force_tried = False
+    while waited <= timeout_ms:
+        try:
+            root.update()
+        except Exception:
+            return False
+        try:
+            if win.winfo_ismapped() and win.winfo_width() > 100:
+                root.update_idletasks()
+                return True
+        except Exception:
+            return False
+        # 等了半程还没出来，主动要求显示一次。
+        # 为什么要显式做这一步：Windows 有「前台窗口锁」——后台进程调
+        # `ShowWindow` 时，如果前台窗口不属于本进程且没在响应，
+        # 系统会**只闪任务栏不真正激活**窗口。连续跑 62 步回归时，
+        # 前一步留下的窗口还没收干净，这条路径就被踩中，Toplevel 一直不映射。
+        # `deiconify()` 明确要求取消最小化、`lift()` 抬高、`-topmost` 提升到最前，
+        # 这三下合起来能把它从"生成了但没显示"的状态里拉出来。
+        # 注意：这是**测试脚手架**为了让被测窗口可见，产品本身不需要这么做
+        # （真实使用时主窗在前台，弹窗自然能显示）。
+        if not force_tried and waited >= timeout_ms // 2:
+            force_tried = True
+            try:
+                win.deiconify()
+                win.lift()
+                win.attributes("-topmost", True)
+                win.update()
+                win.attributes("-topmost", False)
+            except Exception as ex:
+                print("    ~ 强制显示窗口失败：%r" % (ex,))
+        try:
+            win.after(step)
+        except Exception:
+            pass
+        waited += step
+    try:
+        root.update()
+    except Exception:
+        pass
+    return False
+
+
 def _scrollable(dlg):
-    """说明区是否可滚：内容视觉行数 × 行高 > 可视高度。"""
+    """说明区是否可滚：内容视觉行数 × 行高 > 可视高度。
+
+    ⚠ 2026-12-25 修过一次**假通过**：第一版我在这里写了
+        `if h <= 1: return False`   # 未映射当作"不可滚"
+    看上去把假红挡住了，实际把判据变成了**恒假**——未映射时「短说明不出滚动条」
+    永远绿，而「超长内容可滚动」永远红。一个恒假判据等于没有判据，比假红更糟。
+    现在：未映射时**抛异常**，由调用方决定是报错还是跳过，绝不悄悄给个布尔。
+    """
     t = dlg._note_txt
     if t is None:
         return False
+    h = t.winfo_height()
+    if h <= 1:
+        raise RuntimeError("说明区未映射（winfo_height=%r），可滚判据不成立" % (h,))
+    lines = t.count("1.0", "end", "displaylines")
+    rows = int(lines[0] if isinstance(lines, (list, tuple)) else lines)
+    lh = int(t.tk.call("font", "metrics", str(t.cget("font")), "-linespace"))
+    return rows * lh > h + 2
+
+
+def _scrollable_or_none(dlg):
+    """可滚判据的容错包装：未映射时返回 None（表示"测不了"，不是"不可滚"）。
+
+    调用方必须显式区分 None 与 False：
+      · False → 真的不可滚（断言可以据此判红）
+      · None  → 环境没让窗口映射出来，这一条**没有结论**
+    """
     try:
-        lines = t.count("1.0", "end", "displaylines")
-        rows = int(lines[0] if isinstance(lines, (list, tuple)) else lines)
-        lh = int(t.tk.call("font", "metrics", str(t.cget("font")), "-linespace"))
-        return rows * lh > t.winfo_height() + 2
-    except Exception:
-        return False
+        return _scrollable(dlg)
+    except RuntimeError as ex:
+        print("    ~ %s" % (ex,))
+        return None
 
 
 def main():
@@ -165,6 +243,15 @@ def main():
 
     pal = app._pal()
 
+    # ---------------------------------------------------------- 前置：窗口映射
+    # 2026-12-25：把「窗口真的映射出来了」变成显式断言。
+    # 下面 W-01 的「不出滚动条」和 [9] 的窗口尺寸都建立在「已映射」之上，
+    # 未映射时读到的 1px 和 `1x1+-31658+-31859` 会让它们集体误报。
+    # 前提不成立就如实说，不让后面三条各自报一个看不懂的错。
+    _mapped = _wait_mapped(dlg.win, root)
+    ok("前置：更新弹窗已映射出来（否则尺寸/滚动判据都不成立）", _mapped,
+       "geometry=%s mapped=%s" % (dlg.win.geometry(), dlg.win.winfo_ismapped()))
+
     # ---------------------------------------------------------- W-01 短说明
     print("[2] W-01 短说明（3 条 <30 字）")
     dlg.show_available({"version": "9.9.9", "size": 1024 * 1024,
@@ -172,7 +259,11 @@ def main():
     root.update()
     txt = _note_text(dlg)
     ok("三条全在", all(k in txt for k in ("正文缩进", "导出速度", "版记设置")), txt)
-    ok("短说明不出现滚动条色块", not _scrollable(dlg), "仍可滚，浪费视线")
+    _sc = _scrollable_or_none(dlg)
+    if _sc is None:
+        ok("短说明不出现滚动条色块", False, "窗口未映射，这一条得不出结论（不是通过）")
+    else:
+        ok("短说明不出现滚动条色块", not _sc, "仍可滚，浪费视线")
     ok("按钮完整", _btn_texts(dlg) == ["立即更新", "稍后再说"], str(_btn_texts(dlg)))
 
     # ---------------------------------------------------------- W-02 单条超长
@@ -186,7 +277,9 @@ def main():
     h = _note_visible(dlg)
     ok("说明区高度受限（不撑爆窗口）", h is not None and h <= dlg._note_max_h() + 40,
        "h=%r cap=%r" % (h, dlg._note_max_h()))
-    ok("超长内容可滚动", _scrollable(dlg), "不可滚说明被硬裁")
+    _sc = _scrollable_or_none(dlg)
+    ok("超长内容可滚动", bool(_sc) if _sc is not None else False,
+       "不可滚说明被硬裁" if _sc is not None else "窗口未映射，得不出结论")
     ok("meta 与按钮都在", _btn_texts(dlg) == ["立即更新", "稍后再说"], str(_btn_texts(dlg)))
 
     url = "https://example.com/" + ("a" * 280) + "/setup.exe"
@@ -202,7 +295,9 @@ def main():
     t = _note_text(dlg)
     ok("6 条全部保留", t.count("· 第") == 6, str(t.count("· 第")))
     ok("无省略号截断", "…" not in t, "仍有 …")
-    ok("可滚到末条", _scrollable(dlg), "不可滚")
+    _sc = _scrollable_or_none(dlg)
+    ok("可滚到末条", bool(_sc) if _sc is not None else False,
+       "不可滚" if _sc is not None else "窗口未映射，得不出结论")
 
     # ---------------------------------------------------------- W-04 200 条混合
     print("[5] W-04 大量条目（20 / 200 条混合编号）")
@@ -281,9 +376,26 @@ def main():
 
     # ---------------------------------------------------------- 尺寸与主题
     print("[9] 窗口尺寸 / 主题适配")
-    g = dlg.win.geometry()
-    ok("窗口 700 宽", g.startswith("700x"), g)
-    ok("窗口高度 >= 470", int(g.split("x")[1].split("+")[0]) >= 470, g)
+    # 2026-12-25：判据从「解析 geometry() 字符串」换成「读 winfo_width/height」。
+    # 原来 `g.startswith("700x")` 在窗口被最小化/未映射时会收到
+    # `1x1+-31658+-31859`（Windows 最小化哨兵坐标），报「窗口 700 宽」失败——
+    # 而窗宽其实一直是 700，只是当时量不到。尺寸是产品属性，映射是环境状态，
+    # 两者要分开：先确认映射，再量尺寸。
+    _sz_ok = _wait_mapped(dlg.win, root)
+    ok("前置：量尺寸前窗口已映射", _sz_ok,
+       "geometry=%s mapped=%s" % (dlg.win.geometry(), dlg.win.winfo_ismapped()))
+    if _sz_ok:
+        root.update_idletasks()
+        _w, _h = dlg.win.winfo_width(), dlg.win.winfo_height()
+        ok("窗口 700 宽", _w == 700, "winfo_width=%d geometry=%s" % (_w, dlg.win.geometry()))
+        ok("窗口高度 >= 470", _h >= 470, "winfo_height=%d geometry=%s" % (_h, dlg.win.geometry()))
+    else:
+        # 映射不上是环境问题（回归被前面几十个窗口拖住），不是产品缺陷。
+        # 但也不能默默跳过：从 `_sheet` 记录的**设计尺寸**再核一遍，
+        # 至少保证「产品要的是 700 宽」这条没被改坏。
+        _cfg = getattr(dlg.win, "_sheet", {}) or {}
+        ok("窗口设计宽度是 700（映射不上时退而验设计值）", _cfg.get("w") == 700, str(_cfg))
+        print("    ~ 窗口没能映射，尺寸用例退化为验设计值；单跑可直接复验实际尺寸")
 
     for theme in ("dark", "hc", "nord"):
         try:
@@ -297,7 +409,10 @@ def main():
             d2.show_available({"version": "9.9.9",
                                "notes": "\n".join("· 第%d条" % i for i in range(30))})
             root.update()
-            ok("主题 %s 说明区仍可滚" % theme, _scrollable(d2), "不可滚")
+            _sc = _scrollable_or_none(d2)
+            ok("主题 %s 说明区仍可滚" % theme,
+               bool(_sc) if _sc is not None else False,
+               "不可滚" if _sc is not None else "窗口未映射，得不出结论")
         finally:
             d2.close()
 

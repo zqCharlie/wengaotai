@@ -161,18 +161,28 @@ def main():
         tmpd = tempfile.mkdtemp(prefix="gw28_")
         tmp = os.path.join(tmpd, "settings.json")
         try:
+            # O20 第 5 条之后，读取入口走「启动时读一次」的快照，
+            # 所以这里换文件、改路径之后必须显式让快照失效，否则读到的
+            # 是 App 启动那一刻的旧内容——那测的就不是「这个函数怎么读文件」了。
+            def _reload():
+                app._settings_snapshot = None
+
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"preview_engine": "paint"}, f)
             M._settings_file = lambda: tmp
+            _reload()
             ok("旧默认 paint 当没设过", app._peek_engine() == "auto", app._peek_engine())
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"preview_engine": "paint", "preview_engine_user": True}, f)
+            _reload()
             ok("手动选过 paint 仍保留", app._peek_engine() == "paint", app._peek_engine())
             M._settings_file = lambda: os.path.join(tmpd, "没有这个文件.json")
+            _reload()
             ok("头一次跑（无设置文件）也是自动", app._peek_engine() == "auto",
                app._peek_engine())
         finally:
             M._settings_file = old_sf
+            app._settings_snapshot = None
 
         print("\n[6] 滚动条")
         ok("左栏有滚动条", isinstance(app.list_bar, M.UI.ThinBar))

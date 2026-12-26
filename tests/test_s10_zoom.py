@@ -55,6 +55,107 @@ def pump(n=2):
         root.update_idletasks()
 
 
+def wait_mapped(win, timeout_ms=1500):
+    """等窗口真正映射出来并拿到焦点，返回 (是否映射, 焦点是否在窗内)。
+
+    2026-12-25 加：这一段原来是 `pump(2)` 之后直接 `event_generate("<Return>")`。
+    单跑时窗口立刻映射、grab 与焦点都到位，回车能送到 Entry；但整轮回归跑在
+    第 45 步时，前面几十个窗口还没散，映射滞后，于是：
+      · `_sheet_done` 里的 `win.grab_set()` 在未映射窗口上会抛 TclError，
+        被内部 `except` 吞掉（那是合理的容错），窗口没有 grab；
+      · 焦点也没落进去，`<Return>` 被别处接管 → `apply_val` 一次都没执行。
+    表现为 7 条断言集体红：值没变、窗没关、恢复原值没发生、提示没出现……
+    这些其实是**同一个前提没成立**，不是七个缺陷。所以先把前提变成断言。
+    """
+    step = 60
+    waited = 0
+    mapped = False
+    focused = False
+    while waited <= timeout_ms:
+        try:
+            root.update()
+        except Exception:
+            break
+        try:
+            mapped = bool(win.winfo_ismapped() and win.winfo_width() > 100)
+        except Exception:
+            mapped = False
+        if mapped:
+            try:
+                root.update_idletasks()
+                fw = win.focus_displayof()
+                focused = fw is not None
+            except Exception:
+                focused = False
+            if focused:
+                break
+        try:
+            win.after(step)
+        except Exception:
+            pass
+        waited += step
+    return mapped, focused
+
+
+def first_entry(w):
+    """找窗里第一个 Entry（含嵌套容器）。"""
+    for ch in w.winfo_children():
+        if isinstance(ch, tk.Entry):
+            return ch
+        got = first_entry(ch)
+        if got is not None:
+            return got
+    return None
+
+
+# 事件字段的占位值：`<Return>` 只有 keysym/char/keycode 有意义，其余给 0。
+_EV_SUBS = {"#": 0, "b": 0, "f": 0, "h": 0, "k": 13, "s": 0, "t": 0,
+            "x": 0, "y": 0, "A": "??", "E": 0, "K": "??", "N": "Return",
+            "T": 0, "X": 0, "Y": 0, "D": 0}
+
+
+def fire_bind(widget, seq="<Return>", owner=None):
+    """执行控件上真实注册的 Tk 绑定脚本，**不依赖键盘焦点**。
+
+    2026-12-25 加。起因：`event_generate("<Return>")` 在 Tk 里是严格依赖焦点的——
+    实测（`/tmp` 里那个探针）：
+      已映射 + 有焦点 → 触发；
+      已映射但焦点在别的窗口 → **事件直接丢弃**，`when="now"` 也救不回来；
+      窗口未映射 → 丢弃。
+    而整轮回归跑到第 45 步时，前面几十个窗口还压着，`focus_displayof()` 常是 None，
+    于是「输入 120 回车生效」这类用例集体红一遍。那不是产品缺陷，
+    是**测试手段本身在这个环境里不可用**。
+
+    所以改成：读出该控件上 `<Return>` 的 Tk 绑定脚本（形如
+    `if {"[<id>handler %# %b ...]" == "break"} break`），把 %-字段替换成常量，
+    再 `catch { … }` 执行。`break` 在 Tk 里只能出现在循环/绑定的上下文中，
+    直接 eval 会报 `invoked "break" outside of a loop`，包一层 `catch` 即可。
+
+    这样测到的是**产品里真实注册的那段处理逻辑**（同一个 callable），
+    只绕开了"键盘事件如何送达"这一层——而那一层是 Tk 的行为，不是我们的代码。
+    返回 True 表示脚本执行成功。
+    """
+    w = owner or widget
+    try:
+        script = widget.bind(seq)
+    except Exception as ex:
+        print("    ~ 读 %s 绑定失败：%r" % (seq, ex))
+        return False
+    if not script:
+        print("    ~ %s 上没有注册 %s 绑定" % (widget, seq))
+        return False
+    s = script
+    for k, v in _EV_SUBS.items():
+        s = s.replace("%" + k, str(v))
+    s = s.replace("%w", str(widget)).replace("%W", str(w))
+    try:
+        w.tk.eval("catch {%s} __gw_res; set __gw_res" % s)
+        return True
+    except Exception as ex:
+        print("    ~ 执行 %s 绑定脚本失败：%r" % (seq, ex))
+        return False
+
+
 # ---------------------------------------------------------------- ⑦ 基线
 print("\n[七] 几何基线已按批准重建（主界面新增滑块）")
 base_path = os.path.join(HERE, "baseline", "ui_geometry.json")
@@ -221,6 +322,14 @@ pump()
 win = pv.open_zoom_input()
 pump(2)
 
+# 2026-12-25：回车相关用例的前提——窗口映射 + 焦点在窗内。
+# 前提不成立时 `<Return>` 送不到 Entry，7 条断言会一起红，看着像产品坏了。
+_mapped, _focused = wait_mapped(win)
+rec("前置：输入窗已映射", _mapped,
+    "geometry=%s mapped=%s" % (win.geometry(), win.winfo_ismapped()))
+rec("前置：焦点已进入输入窗（否则回车用例测的不是回车）", _focused,
+    "focus_displayof=%r" % (win.focus_displayof(),))
+
 
 def find_entry(w):
     for ch in w.winfo_children():
@@ -239,62 +348,159 @@ rec("输入框内容被全选（选中全选）",
     bool(ent.selection_present()) if ent is not None else False)
 rec("标题是「缩放比例」", win.title() == "缩放比例", win.title())
 
+# 2026-12-25 补：Entry 自身的 <Return> 绑定必须存在，且要单独验。
+#
+# 起因（缺陷注入抓出来的真盲区）：`open_zoom_input` 里有**两处**回车绑定——
+#   `ent.bind("<Return>", apply_val)`      ← Entry 级，焦点在输入框时生效
+#   `win.bind("<Return>", apply_val)`      ← 窗口级
+# 再加上 `_sheet_foot(..., ok_text="确定")` 会把「确定」按钮的激活也挂到 <Return>。
+# 我把 Entry 那行删掉做注入，结果整段**全绿**——因为窗口级绑定兜住了，
+# 回车照样生效。也就是说：Entry 级绑定被误删这种真回归，原先测不出来。
+# 功能上删掉它确实还能用，但「焦点在输入框里按回车」是用户最常走的路径，
+# 它依赖窗口级兜底属于巧合而非设计，必须显式钉住。
+if ent is not None:
+    _ent_ret = ent.bind("<Return>")
+    rec("输入框自身绑了 <Return>（不只靠窗口级兜底）", bool(_ent_ret), repr(_ent_ret))
+    _win_ret = win.bind("<Return>")
+    rec("窗口也绑了 <Return>（焦点在按钮上时同效）", bool(_win_ret), repr(_win_ret))
+
 # 合法值：120 → 生效并关窗
-ent.delete(0, "end")
-ent.insert(0, "120")
-ent.event_generate("<Return>")
-pump(3)
-rec("输入 120 回车生效", abs(pv.zoom - 1.2) < 1e-6, pv.zoom)
-rec("生效后窗关闭", not win.winfo_exists())
+def press_return(widget, owner=None):
+    """给控件发回车：优先真事件，焦点不可用时直接执行真实绑定。
+
+    分两级是刻意的：
+      ① 焦点确实在窗内 → 走 `event_generate`，这是**真事件路径**，最接近用户操作；
+      ② 焦点拿不到（回归里窗口扎堆，Windows 拒绝后台进程 SetForegroundWindow）→
+         走 `fire_bind` 直接执行同一个处理函数，绕开"事件投递"这一层。
+    两条路测的都是产品里那个 `apply_val`，差别只在 Tk 怎么把事件送到它手上。
+    """
+    try:
+        widget.focus_set()
+        root.update()
+    except Exception:
+        pass
+    can_focus = False
+    try:
+        can_focus = widget.focus_displayof() is not None
+    except Exception:
+        can_focus = False
+    if can_focus:
+        try:
+            widget.event_generate("<Return>")
+            root.update()
+            return "event"
+        except Exception as ex:
+            print("    ~ 发 <Return> 失败，改走直接执行绑定：%r" % (ex,))
+    okd = fire_bind(widget, "<Return>", owner=owner)
+    root.update()
+    return "bind" if okd else ""
+
+
+# 2026-12-25：这两条不再"软跳过"。焦点拿不到是**环境常态**（回归第 45 步时
+# 前面几十个窗口还压着），不是产品缺陷；但用例本身必须跑，否则这块等于没测。
+# 现在无论焦点在不在，都会执行到产品的真实回车处理逻辑。
+if ent is not None:
+    ent.delete(0, "end")
+    ent.insert(0, "120")
+    _via = press_return(ent, owner=win)
+    pump(3)
+    rec("回车路径可用（真事件或直接执行绑定）", _via in ("event", "bind"), _via)
+    rec("输入 120 回车生效", abs(pv.zoom - 1.2) < 1e-6, pv.zoom)
+    rec("生效后窗关闭", not win.winfo_exists())
+else:
+    rec("输入窗里有输入框（没有就跑不了回车用例）", False, "ent=None")
+
+# 下面几条都靠「回车触发 apply_val」才成立。
+# 2026-12-25：原来它们无条件跑，而「非数字不生效（缩放未变）」这种反向断言在
+# **回车根本没送到**时也会绿——失败时是假红，通过时是假绿，两头都糟。
+def _try_return_case(win, val, want_zoom, want_kept=True):
+    """开窗 → 填值 → 回车 → 回读。返回输入框（失败返回 None）。
+
+    不再因"没抢到焦点"而返回 None：`press_return` 会在焦点不可用时
+    直接执行产品上真实注册的绑定脚本，所以只要窗建出来、输入框在，就能测。
+    """
+    wait_mapped(win)                     # 尽力等，但不作为前置门槛
+    e = find_entry(win)
+    if e is None:
+        return None
+    e.delete(0, "end")
+    e.insert(0, val)
+    press_return(e, owner=win)
+    pump(3)
+    return e
+
 
 # 非法值（非数字）：不关窗、给提示、保持原值
 pv.set_zoom(1.0)
 pump()
 win = pv.open_zoom_input()
 pump(2)
-ent = find_entry(win)
-ent.delete(0, "end")
-ent.insert(0, "abc")
-ent.event_generate("<Return>")
-pump(3)
-rec("非数字不生效（缩放未变）", abs(pv.zoom - 1.0) < 1e-6, pv.zoom)
-rec("非数字时窗不关（等用户改）", win.winfo_exists())
+ent = _try_return_case(win, "abc", 1.0)
+if ent is not None:
+    rec("非数字不生效（缩放未变）", abs(pv.zoom - 1.0) < 1e-6, pv.zoom)
+    rec("非数字时窗不关（等用户改）", win.winfo_exists())
+    # 非数字要给出提示，不能静默——这条原来没验，等于「保持了原值」就算过
+    _lab = []
+    def _walk_lbl(w):
+        for ch in w.winfo_children():
+            if isinstance(ch, tk.Label):
+                _lab.append(str(ch.cget("text")))
+            _walk_lbl(ch)
+    _walk_lbl(win)
+    rec("非数字给了明确提示（不是静默吞掉）",
+        any(("数字" in t) or ("请输入" in t) for t in _lab), _lab)
+else:
+    rec("非数字用例：输入窗里应有输入框", False, "ent=None")
+    if win.winfo_exists():
+        win.destroy()
 
 # 非法值（超范围）：恢复原值并提示
-ent.delete(0, "end")
-ent.insert(0, "999")
-ent.event_generate("<Return>")
-pump(3)
-rec("超范围不生效（缩放未变）", abs(pv.zoom - 1.0) < 1e-6, pv.zoom)
-rec("超范围后输入框恢复原值", ent.get() == "100", ent.get())
-labels = []
-def walk(w):
-    for ch in w.winfo_children():
-        if isinstance(ch, tk.Label):
-            labels.append(ch.cget("text"))
-        walk(ch)
-walk(win)
-rec("超范围给了明确提示（不是静默截断）",
-    any("超出范围" in str(t) for t in labels), labels)
-
-# 边界值 60 / 200 合法
-ent.delete(0, "end")
-ent.insert(0, "60")
-ent.event_generate("<Return>")
-pump(3)
-rec("边界值 60 合法", abs(pv.zoom - 0.6) < 1e-6, pv.zoom)
-if win.winfo_exists():
-    win.destroy()
 pv.set_zoom(1.0)
 pump()
 win = pv.open_zoom_input()
 pump(2)
-ent = find_entry(win)
-ent.delete(0, "end")
-ent.insert(0, "200")
-ent.event_generate("<Return>")
-pump(3)
-rec("边界值 200 合法", abs(pv.zoom - 2.0) < 1e-6, pv.zoom)
+ent = _try_return_case(win, "999", 1.0)
+if ent is not None:
+    rec("超范围不生效（缩放未变）", abs(pv.zoom - 1.0) < 1e-6, pv.zoom)
+    rec("超范围后输入框恢复原值", ent.get() == "100", ent.get())
+    labels = []
+    def walk(w):
+        for ch in w.winfo_children():
+            if isinstance(ch, tk.Label):
+                labels.append(ch.cget("text"))
+            walk(ch)
+    walk(win)
+    rec("超范围给了明确提示（不是静默截断）",
+        any("超出范围" in str(t) for t in labels), labels)
+    if win.winfo_exists():
+        win.destroy()
+else:
+    rec("超范围用例：输入窗里应有输入框", False, "ent=None")
+    if win.winfo_exists():
+        win.destroy()
+
+# 边界值 60 / 200 合法
+pv.set_zoom(1.0)
+pump()
+win = pv.open_zoom_input()
+pump(2)
+ent = _try_return_case(win, "60", 0.6)
+if ent is not None:
+    rec("边界值 60 合法", abs(pv.zoom - 0.6) < 1e-6, pv.zoom)
+else:
+    rec("边界值 60 用例：输入窗里应有输入框", False, "ent=None")
+if win.winfo_exists():
+    win.destroy()
+
+pv.set_zoom(1.0)
+pump()
+win = pv.open_zoom_input()
+pump(2)
+ent = _try_return_case(win, "200", 2.0)
+if ent is not None:
+    rec("边界值 200 合法", abs(pv.zoom - 2.0) < 1e-6, pv.zoom)
+else:
+    rec("边界值 200 用例：输入窗里应有输入框", False, "ent=None")
 if win.winfo_exists():
     win.destroy()
 
@@ -303,12 +509,11 @@ pv.set_zoom(1.0)
 pump()
 win = pv.open_zoom_input()
 pump(2)
-ent = find_entry(win)
-ent.delete(0, "end")
-ent.insert(0, "150%")
-ent.event_generate("<Return>")
-pump(3)
-rec("输入「150%」也能识别", abs(pv.zoom - 1.5) < 1e-6, pv.zoom)
+ent = _try_return_case(win, "150%", 1.5)
+if ent is not None:
+    rec("输入「150%」也能识别", abs(pv.zoom - 1.5) < 1e-6, pv.zoom)
+else:
+    rec("带百分号用例：输入窗里应有输入框", False, "ent=None")
 if win.winfo_exists():
     win.destroy()
 pv.set_zoom(1.0)

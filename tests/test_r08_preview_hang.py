@@ -223,10 +223,213 @@ print("\n[四] 超时清理只杀本次新拉起的 Office 进程")
 before = PV._office_pids()
 true("_office_pids 返回集合", isinstance(before, set), "%d 个" % len(before))
 true("_kill_new_office 对空差集是安全的", PV._kill_new_office(before) == 0)
-true("_kill_new_office 不杀用户已有进程", PV._office_pids() == before)
 
-# ---------------------------------------------------------- 五、错码语义完整
-print("\n[五] 错码可分辨，界面能给出不同指引")
+# ── 2026-12-25 回归第二次假红：这条断言原来是 `_office_pids() == before` ──
+# 症状：单跑绿、跑回归红。回归第 36 步时 before 采到 **4 个** Office 进程
+#   （前面的几何回归与 PDF 导出拉起的 Word/WPS 还活着），这些进程会在空闲
+#   超时后**自己退出**，两次采样之间集合自然变小，`==` 就判红。
+# 问题：该断言验的是「集合没变」，跟 kill 无关；「进程自然退出」被误判成「被误杀」。
+#
+# 改法：**只验「要杀的目标数为 0」这一条**——这是「没杀任何东西」的**直接证据**，
+#   且不依赖进程存活时长，因此不会再被环境抖动打红。
+#   为什么不再加「survivor 还在不在」：那条**要么恒真、要么会假红**——
+#     · 若进程自然地退出了，它判红（假红）；
+#     · 若写 `or rv == 0` 兜底，它就恒真（假绿）；
+#   两种都不可接受。而 `_kill_new_office` 的实现是
+#     `new = _office_pids() - set(before)`；`new` 为空就 `return 0`，循环不执行，
+#   所以「返回 0」在代码结构上就等价于「没有执行任何 taskkill」。
+#   这是比「事后采集合」更强、更稳的判据。
+if before:
+    _rv = PV._kill_new_office(before)     # before 全在保护名单，应返回 0
+    true("_kill_new_office 不杀用户已有进程（要杀目标数为 0）", _rv == 0,
+         "rv=%d before=%r 清理后=%r"
+         % (_rv, sorted(before), sorted(PV._office_pids())))
+    # 现场信息：回归时这里常看到进程数变少，那是前面步骤拉起的 Word/WPS
+    # 空闲超时退出，与本函数无关（rv==0 已证明没杀）。
+    _aft = PV._office_pids()
+    if before - _aft:
+        print("  ~ 期间有 %d 个 Office 进程自己退出（%r）。rv=0 说明不是"
+              "本次清理杀的" % (len(before - _aft), sorted(before - _aft)))
+else:
+    print("  ~ 本机当前没有 Office 进程在跑，跳过「不误杀」用例"
+          "（无进程可保护，验不出东西；有进程时这条会真的跑）")
+    true("没有 Office 进程时清理不崩", PV._kill_new_office(set()) == 0)
+
+# ── 2026-12-25 回归抓到的真缺陷：tasklist 输出可能是 None ─────────────
+# 现象：本机有 WPS/Word 在跑时，`tasklist /fo csv /nh` 的输出里含中文进程描述，
+# `text=True` 若按 UTF-8 去解 GBK 字节会抛 UnicodeDecodeError，管道读线程死掉，
+# `CompletedProcess.stdout` 落成 **None**，于是 `out.splitlines()` 抛
+# `AttributeError: 'NoneType' object has no attribute 'splitlines'`。
+#
+# 这个缺陷很阴：机器上没开 Office 时输出短且纯 ASCII，永远碰不到；偏偏
+# 「超时要清理进程」这个场景**必然**是开着 WPS 的。所以必须把 None 这条路径
+# 单独钉住，不能只靠「实机上恰好有进程」来覆盖。
+_real_run = PV.subprocess.run
+
+
+def _run_returns_none(*a, **kw):
+    """模拟解码失败后的状态：stdout 是 None。"""
+    class _R:
+        stdout = None
+        returncode = 0
+    return _R()
+
+
+PV.subprocess.run = _run_returns_none
+try:
+    none_pids = PV._office_pids()
+    true("tasklist 输出为 None 时不崩、回空集", none_pids == set(), repr(none_pids))
+    true("tasklist 输出为 None 时清理逻辑也不崩",
+         PV._kill_new_office(set()) == 0)
+finally:
+    PV.subprocess.run = _real_run
+
+
+def _run_raises_unicode(*a, **kw):
+    raise UnicodeDecodeError("utf-8", b"\xd4", 0, 1, "invalid continuation byte")
+
+
+PV.subprocess.run = _run_raises_unicode
+try:
+    true("tasklist 解码失败时回空集而不是抛出", PV._office_pids() == set())
+finally:
+    PV.subprocess.run = _real_run
+true("恢复真 subprocess 后能正常取到集合", isinstance(PV._office_pids(), set))
+
+# ─────────────────────── N04：paint 分支必须同样过预检（Batch10）────────────
+# 报告原文：「`paint` 分支绕过 `preflight()`，错码退化并泄漏原始异常」。
+#
+# 成因：`preflight()` 原先**只**在 `pdf_for()` 里调用，而 `render_page()` /
+# `page_count()` 在 `mode()[0] == "paint"` 时于调用 `pdf_for()` 之前就 return，
+# 预检因此整段失效。实测（2026-12-25，5 个坏文件）两类退化：
+#   ① 错码退化：`EMPTY`/`ENCRYPTED` 全被自绘报成 `DAMAGED`。加密文档被说成
+#      「文件打不开」最致命——用户按提示重下，下多少次都是同一份加密文件。
+#   ② 文案泄漏：`gw_paint.read_blocks` 把 python-docx 原文拼进界面，用户看到
+#      `Package not found at 'C:\Users\<用户名>\...'`，含本机绝对路径与英文栈信息。
+#
+# 断言分三组：错码一致、无内部异常泄漏、两路（paint / auto）结论相同。
+print("\n[五] N04：paint 分支与 pdf 分支必须给出同一个错码和同一句中文")
+
+# 内部异常的特征词：真实用户不该看到任何一个
+_LEAK_MARKS = (
+    "Package not found", "not a zip file", "BadZipFile", "docx.opc",
+    "KeyError", "Traceback", "object has no attribute", "zipfile",
+    "python-docx", "[Content_Types].xml", "lxml",
+)
+
+_bad_cases = [
+    ("0 字节", mk_empty()),
+    ("假 zip 头", mk_bad_zip()),
+    ("改后缀的非 zip", mk_not_zip()),
+    ("OLE 容器（加密）", mk_ole()),
+    ("缺 word/document.xml", mk_no_document_xml()),
+]
+
+for label, path in _bad_cases:
+    pf_code, pf_msg = PV.preflight(path)
+
+    # ① paint 分支的 render_page
+    PV.set_engine("paint")
+    eq("N04/paint引擎确实生效（%s）" % label, PV.mode()[0], "paint")
+    p_code, p_msg, _p_cost = code_of(PV.render_page, path, 1, 600, 800)
+    eq("N04/render_page@ %s 错码与 preflight 一致" % label, p_code, pf_code)
+    eq("N04/render_page@ %s 文案与 preflight 一致" % label, p_msg, pf_msg)
+    leaked = [m for m in _LEAK_MARKS if m in (p_msg or "")]
+    true("N04/render_page@ %s 文案不含内部异常特征" % label, not leaked,
+         "命中 %r / 文案=%s" % (leaked, (p_msg or "")[:60]))
+    # 绝对路径泄漏：内部异常几乎必然带文件路径，用户看了只会以为软件坏了
+    true("N04/render_page@ %s 文案不泄漏本机绝对路径" % label,
+         TMP.lower() not in (p_msg or "").lower(), (p_msg or "")[:60])
+
+    # ② paint 分支的 page_count（数页同样绕过 preflight，得分头钉住）
+    c_code, c_msg, _c_cost = code_of(PV.page_count, path)
+    eq("N04/page_count@ %s 错码与 preflight 一致" % label, c_code, pf_code)
+    leaked_c = [m for m in _LEAK_MARKS if m in (c_msg or "")]
+    true("N04/page_count@ %s 文案不含内部异常特征" % label, not leaked_c, repr(leaked_c))
+
+    # ③ 两路结论必须相同：同一份坏文件不该因为选了哪个内核而换一种说法
+    PV.set_engine("auto")
+    a_code, a_msg, _a_cost = code_of(PV.render_page, path, 1, 600, 800)
+    eq("N04/paint 与 auto 两路错码一致（%s）" % label, p_code, a_code)
+    eq("N04/paint 与 auto 两路文案一致（%s）" % label, p_msg, a_msg)
+
+PV.set_engine("paint")
+
+# 反向：预检不能误伤正常文件——paint 下好文件必须照常出图
+_good = os.path.join(ROOT, "samples", "示例-上行文.docx")
+if os.path.exists(_good):
+    _ok_code, _ok_msg, _ok_cost = code_of(PV.render_page, _good, 1, 600, 800)
+    eq("N04/正常样稿在 paint 下不被预检误伤", _ok_code, "OK")
+    eq("N04/正常样稿在 paint 下 preflight 放行", PV.preflight(_good)[0], "")
+else:
+    print("      （跳过正常样稿断言：找不到 %s）" % _good)
+
+PV.set_engine("auto")
+
+# ── N04 纵深防御：preflight 放行、但 python-docx 仍打不开的文件 ──────────
+# 预检只看 zip 目录结构，**不解析 XML**（故意的：深解析会把预检本身变成黑洞）。
+# 所以「结构齐全但正文是垃圾」这类文件必然放过，此时唯一的拦截点是
+# `gw_paint.read_blocks`。原实现是 `"文件打不开：%s" % exc`，把
+# `'lxml.etree._Element' object has no attribute 'overrides'` 直接摆到界面上。
+# 这里直接调 `read_blocks`（绕过 `_guard`），专门钉住那一层。
+print("\n[五-补] N04 纵深防御：预检放行后，自绘读不了也不能泄漏英文栈")
+from wengao.doc import gw_paint as PA          # noqa: E402
+
+_deep = mk_zip_with_junk_xml()
+eq("纵深/该样本 preflight 确实放行（否则测不到这一层）", PV.preflight(_deep)[0], "")
+try:
+    PA.read_blocks(_deep)
+    true("纵深/正文是垃圾时 read_blocks 应抛 PaintError（不该静默成功）", False, "竟然没抛")
+except PA.PaintError as _exc:
+    true("纵深/正文是垃圾时 read_blocks 抛 PaintError", True)
+    _hit = [m for m in _LEAK_MARKS if m in (_exc.msg or "")]
+    true("纵深/PaintError 文案不含内部异常特征", not _hit,
+         "命中 %r / 文案=%s" % (_hit, _exc.msg[:60]))
+    true("纵深/PaintError 文案不泄漏本机绝对路径",
+         TMP.lower() not in (_exc.msg or "").lower(), _exc.msg[:60])
+    true("纵深/PaintError 文案是给用户看的中文（含「损坏」或「打不开」）",
+         ("损坏" in _exc.msg or "打不开" in _exc.msg), _exc.msg[:60])
+except Exception as _exc:                       # noqa: BLE001
+    true("纵深/正文是垃圾时 read_blocks 抛 PaintError（而不是 %s）"
+         % type(_exc).__name__, False, str(_exc)[:80])
+
+# ── N04 可追溯性：文案净化了，但原始异常不能因此丢掉 ────────────────────
+# 净化文案的代价是「排障时看不到真实异常」。必须保证它挂在 `__cause__` 上
+# 传给上层，并由 UI 层写进 `data/logs/`。否则等于用"看得懂"换掉了"查得到"，
+# 下次线上再出问题就彻底没法定位了。
+# 顺带守住分层：`gw_paint` 是底层纯模块，只许依赖 `gw_measure`，
+# 不许为了写日志去 import `infra/gw_log`（`test_layers.py` 会拦）。
+try:
+    PA.read_blocks(_deep)
+    true("可追溯/read_blocks 应抛异常", False, "竟然没抛")
+except PA.PaintError as _exc2:
+    true("可追溯/原始异常挂在 __cause__ 上（不是吞掉）",
+         _exc2.__cause__ is not None,
+         "cause=%r" % (type(_exc2.__cause__).__name__ if _exc2.__cause__ else None))
+    true("可追溯/__cause__ 保留的是原始技术异常（含 lxml/Attribute 等关键词）",
+         any(k in str(_exc2.__cause__) for k in ("lxml", "AttributeError",
+                                                 "Package", "zipfile", "KeyError")),
+         str(_exc2.__cause__)[:70])
+_paint_src = open(os.path.join(ROOT, "src", "wengao", "doc", "gw_paint.py"),
+                  encoding="utf-8").read()
+true("可追溯/净化文案但未吞掉原因（源码里有 raise ... from exc）",
+     "from exc" in _paint_src, "找不到 `from exc`")
+# 注意别写成 `"gw_log" not in src`：注释里提到 `gw_log` 是正常的（说明为什么
+# 不在这里 import），那种写法会因为一句注释假红。只认真正的 import 行。
+_PAINT_IMPORTS = [ln.strip() for ln in _paint_src.splitlines()
+                  if ln.strip().startswith(("import ", "from "))]
+true("分层/gw_paint 不 import gw_log（底层纯模块只依赖 gw_measure）",
+     not any("gw_log" in ln for ln in _PAINT_IMPORTS),
+     "命中的 import：%r" % [ln for ln in _PAINT_IMPORTS if "gw_log" in ln])
+true("分层/gw_paint 的 wengao 依赖只有 gw_measure",
+     [ln for ln in _PAINT_IMPORTS if "wengao" in ln]
+     == ["from wengao.doc import gw_measure as M"],
+     repr([ln for ln in _PAINT_IMPORTS if "wengao" in ln]))
+true("分层/日志由 UI 层负责（gw_preview 有 _log_cause）",
+     callable(getattr(PV, "_log_cause", None)), "缺少 _log_cause")
+
+# ---------------------------------------------------------- 六、错码语义完整
+print("\n[六] 错码可分辨，界面能给出不同指引")
 seen = set()
 for path in (mk_bad_zip(), mk_ole(), mk_empty(), mk_no_document_xml()):
     c, _m, _t = code_of(PV.render_page, path, 1, 600, 800)

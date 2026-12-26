@@ -236,6 +236,73 @@ def main():
                  if os.path.isfile(os.path.join(one.spec.out_dir, n))]
         eq("成品一个没删", len(alive), len(before))
         eq("清完历史里没了", [x["id"] for x in TASK.history(10) if x["id"] == job2.id], [])
+
+        # ------------------------------------------------------ 九、默认落点
+        # 2026-12-26（用户）：「排版后文件存放在 tmp 文件夹，导出的时候另外另存
+        # 一份，默认打开目录为源文件夹目录。现在全部存放在源文件夹，容易产生
+        # 多个垃圾文件」。默认工作区 = P.work_dir()（<data>/temp/排版结果），
+        # **不能**回退到源文件目录——否则 `_排版.docx` / `_排版(2).docx` 全堆在
+        # 源文件旁边（本次 manifest 实证 dst 就是桌面源目录）。
+        print("\n九、默认落点在 tmp 工作区（不落回源文件目录）")
+        _b9 = box("out9")
+        _src9 = os.path.join(_b9, "源稿.docx")
+        with open(_src9, "wb") as f:
+            f.write(b"src")
+        # 把 work_dir 指到临时箱，别把测试产物写进源码树的 data/temp（会污染
+        # 其它测试的「最近一条作业」样本，实测曾让 test_taskui_keyboard 假红）
+        _real_wd = P.work_dir
+        _b9wd = os.path.join(_b9, "tmp工作区")
+        os.makedirs(_b9wd, exist_ok=True)
+        P.work_dir = lambda: _b9wd
+        _wd = P.work_dir()
+        try:
+            _j9 = J.Job(J.JobSpec([_src9], cfg={}, out_dir=""))
+            _pred = _j9._dst_for(_src9)
+            eq("spec.out_dir 为空时预测落点在工作区",
+               os.path.dirname(os.path.abspath(_pred)), os.path.abspath(_wd))
+            true("预测落点不再在源文件目录",
+                 os.path.dirname(os.path.abspath(_pred))
+                 != os.path.dirname(os.path.abspath(_src9)), _pred)
+            # 显式指定 out_dir（用户自定义成品目录）仍然照办
+            _j9b = J.Job(J.JobSpec([_src9], cfg={}, out_dir=_b9))
+            eq("显式 out_dir 不受影响（还在用户指定目录）",
+               os.path.dirname(os.path.abspath(_j9b._dst_for(_src9))),
+               os.path.abspath(_b9))
+
+            # 真跑一遍 JobRunner：process 收到的 out_dir、item.dst 都要在工作区
+            _seen = []
+
+            def _p9(src, out_dir, cfg, fonts=None, to_pdf=False, log=None,
+                    overrides=None, should_stop=None, **kw):
+                _seen.append(out_dir)
+                os.makedirs(out_dir, exist_ok=True)
+                d = os.path.join(out_dir, "源稿_排版.docx")
+                with open(d, "wb") as f:
+                    f.write(b"dst")
+                return d, None
+
+            _j9c = J.Job(J.JobSpec([_src9], cfg={}, out_dir=""))
+            J.JobRunner(_j9c, process=_p9).run()
+            eq("JobRunner 传给 process 的 out_dir 就是工作区",
+               [os.path.abspath(x) for x in _seen], [os.path.abspath(_wd)])
+            eq("item.dst 落在工作区",
+               os.path.dirname(os.path.abspath(_j9c.items[0].dst)),
+               os.path.abspath(_wd))
+            true("源文件目录里没有生成 _排版.docx 垃圾文件",
+                 not any("_排版" in n for n in os.listdir(_b9)),
+                 str(os.listdir(_b9)))
+            eq("job_stats.out_dir 显示的就是工作区",
+               os.path.abspath(TASK.job_stats(_j9c).get("out_dir") or ""),
+               os.path.abspath(_wd))
+            _od = TASK.output_dirs([_j9c])
+            eq("task.output_dirs 指向工作区", [os.path.abspath(x) for x in _od],
+               [os.path.abspath(_wd)])
+            # 文件名按模板（与 _dst_for 同一个 out_name）算，预测与磁盘一致
+            eq("预测落点文件名 == 实际生成的文件名",
+               os.path.basename(_j9c.items[0].dst), os.path.basename(_pred))
+        finally:
+            P.work_dir = _real_wd
+            shutil.rmtree(_b9, ignore_errors=True)
     finally:
         P.jobs_dir = real_jobs
         shutil.rmtree(jroot, ignore_errors=True)

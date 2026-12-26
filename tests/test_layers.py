@@ -32,14 +32,16 @@ FAILS = []
 LAYERS = {
     "infra": ("app_updater", "gw_atomic", "gw_config", "gw_geomui",
               "gw_journal", "gw_log", "gw_migrate", "gw_motion", "gw_naming",
-              "gw_paths", "gw_perf", "gw_tokens", "gw_update", "gw_update_config"),
+              "gw_paths", "gw_perf", "gw_settings", "gw_tokens", "gw_update",
+              "gw_update_config"),
     "doc": ("gw_conv", "gw_docx", "gw_engine", "gw_kinds", "gw_layout",
             "gw_measure", "gw_paginate", "gw_paint", "gw_parse", "gw_pdf",
             "gw_pdf3", "gw_rules", "gw_title"),
     "check": ("gw_check", "gw_diag", "gw_fix", "gw_geom"),
     # app 层（O21 第一步）：不依赖 Tk 的业务编排，夹在 check 与 ui 之间
     "app": ("gw_job", "gw_task", "gw_taskrun"),
-    "ui": ("gw_manual", "gw_preview", "gw_stepper", "gw_taskui", "gw_ui", "gw_wizard"),
+    "ui": ("gw_icons", "gw_manual", "gw_preview", "gw_stepper", "gw_taskui",
+           "gw_ui", "gw_wizard"),
 }
 # 允许谁用谁：值是该层可以 import 的层
 ALLOWED = {
@@ -102,6 +104,17 @@ def main():
             if not os.path.isfile(os.path.join(SRC, "wengao", pkg, mod + ".py")):
                 missing.append("%s/%s.py" % (pkg, mod))
     eq("层表里的模块都在磁盘上", missing, [])
+    # 反向也要查：漏进表里的模块不受分层守卫约束（2026-12-26 补——
+    # gw_settings 与 gw_icons 就漏了，表里只查单向所以一直没红）。
+    unlisted = []
+    for pkg in LAYERS:
+        d = os.path.join(SRC, "wengao", pkg)
+        for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if fn.endswith(".py") and fn != "__init__.py":
+                mod = fn[:-3]
+                if mod not in LAYERS[pkg]:
+                    unlisted.append("%s/%s.py" % (pkg, mod))
+    eq("磁盘上的模块都进了层表", unlisted, [])
     print("   · 共 %d 个模块：%s" %
           (sum(len(v) for v in LAYERS.values()),
            "、".join("%s %d" % (k, len(v)) for k, v in LAYERS.items())))

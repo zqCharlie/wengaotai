@@ -1027,6 +1027,9 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--exe", default=None, help="exe 文件名（默认配置 app.exe）")
     ap.add_argument("--notes", default=None,
                     help="更新说明；不传则保持线上已有 Release 说明不变（传 --notes \"\" 可显式清空）")
+    ap.add_argument("--notes-file", default=None,
+                    help="分组更新说明 JSON（{\"fix\": [...], \"new\": [...], \"security\": [...]}）；"
+                         "透传 make_release，Release 正文自动按 修复/新增/安全 排版")
     ap.add_argument("--expires", default=None, help="manifest 过期时间（UTC ISO8601，透传给 make_release --expires）")
     ap.add_argument("--published-at", default=None,
                     help="manifest 发布时间（UTC ISO8601）。多源发布时缺省则生成一次并写进所有源"
@@ -1158,6 +1161,29 @@ def main(argv: list | None = None) -> int:
     cfg_notes = cfg_release.get("notes")
     notes_explicit = args.notes if args.notes is not None else (cfg_notes if cfg_notes not in (None, "") else None)
     build_notes = notes_explicit if notes_explicit is not None else ""
+    # U06.2③：--notes-file 透传给 make_release，同时把 Release 正文换成按
+    # 修复/新增/安全 分组的可读文本（各源 Release 页面都受益）。
+    # 与 --notes 同时给出按参数错误拒绝（与 make_release 口径一致）。
+    if args.notes_file and args.notes is not None and str(args.notes).strip():
+        raise SystemExit("--notes-file 与 --notes 不能同时使用；请只提供 --notes-file")
+    if args.notes_file:
+        try:
+            _sec = mr.load_notes_sections(args.notes_file)
+        except SystemExit as exc:
+            raise SystemExit(str(exc)) from exc
+        # Release 正文：markdown 小标题 + `- ` 条目（旧客户端读 manifest.notes 仍是纯文本摊平）
+        _names = {"fix": "修复", "new": "新增", "security": "安全"}
+        _lines = []
+        for _k in ("fix", "new", "security"):
+            _vals = _sec.get(_k) or []
+            if _vals:
+                if _lines:
+                    _lines.append("")
+                _lines.append("### " + _names[_k])
+                for _it in _vals:
+                    _lines.append("- " + _it)
+        notes_explicit = "\n".join(_lines)
+        build_notes = notes_explicit
     expires = args.expires or (cfg_release.get("expires") if isinstance(cfg_release.get("expires"), str) else None)
     # 预检阶段先按 make_release 同一套规则校验时间参数与 --min-version，避免构建到一半才失败
     expires, _ = mr.validate_release_time_args(expires, None)
@@ -1314,9 +1340,14 @@ def main(argv: list | None = None) -> int:
             "--out", str(out_dir),
             "--platform", platform,
             "--manifest-name", manifest_name,
-            "--notes", build_notes,
             "--fail-on-sensitive",
         ]
+        if args.notes_file:
+            # --notes 与 --notes-file 在 make_release 里互斥：走分组时只传
+            # --notes-file，manifest.notes 由 make_release 按分组自动摊平。
+            build_args += ["--notes-file", args.notes_file]
+        else:
+            build_args += ["--notes", build_notes]
         if expires:
             build_args += ["--expires", expires]
         build_args += ["--published-at", shared_published_at]

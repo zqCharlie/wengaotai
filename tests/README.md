@@ -6,7 +6,7 @@
 ## 怎么跑
 
 ```powershell
-# 全套（docx 排版 + 四主题界面几何 + 几何校验 + 文字口径 + 文种 + 离线预览 + PDF 字体 + 分层依赖 + 边界 + 设置页四宫格）
+# 全套（5 个固定检查 + 自动发现的 74 个 test_*.py，当前共 79 步；用 -Python 指定 3.12）
 pwsh -NoProfile -File 跑回归.ps1
 
 # 只跑排版
@@ -30,7 +30,7 @@ pwsh -NoProfile -File 跑回归.ps1
 # 只跑 PDF 字体嵌入（真 PDF + 手搓 PDF 两头验）
 & "$env:TEMP\pyrun\python.exe" test_pdf_fonts.py
 
-# 只跑分层依赖（引擎 < 400 行、四层单向）
+# 只跑分层依赖（引擎 < 520 行、五层单向：infra←doc←check←app←ui）
 & "$env:TEMP\pyrun\python.exe" test_layers.py
 
 # 只跑边界（200 页大稿耗时与页数、只读目录提示；加 --no-word 跳过 Word 导 PDF）
@@ -85,7 +85,7 @@ pwsh -NoProfile -File 跑回归.ps1
 - 页脚：`PAGE` 域是否存在、左右页码对齐、页码文本
 - 结构：段落数、表格数、表格行列数与单元格字号集合
 
-`baseline\ui_geometry.json`：四套主题下 258 个控件的 x/y/宽/高，以及窗口尺寸。
+`baseline\ui_geometry.json`：11 套主题下 273 个控件的 x/y/宽/高，以及窗口尺寸（`meta.themes` 列全主题名，`meta.theme_base` 记基准主题）。
 采集前会临时去掉设置里的 `geom`、把「最近文件」清成空态——这两样是用户数据，
 不固定的话几何比会天天报假差异（批次 23 连踩两次）。
 

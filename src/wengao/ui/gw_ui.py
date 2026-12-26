@@ -50,7 +50,7 @@ class GwCombo(tk.Frame):
     MAX_ROWS = 8
 
     def __init__(self, parent, values, width_chars=10, pal=None, px=1.0,
-                 font=None, on_change=None):
+                 font=None, on_change=None, stable_width=False):
         if not pal:
             raise ValueError("GwCombo 必须传色表 pal（来自 App._pal()）")
         self.pal = pal
@@ -63,6 +63,11 @@ class GwCombo(tk.Frame):
         self._on_change = on_change
         self._popup = None
         self._width_chars = width_chars
+        # 2026-12-26：宽度「按最长项钉死」默认关闭——打开会让**所有**既有
+        # 下拉（主窗版式页 3 颗）从「按当前值收缩」变成「按最长项撑开」，
+        # 主窗布局位移、几何基线 16 处/主题全红。只有明确要稳定宽度的
+        # 调用点（任务中心状态筛选）才传 True。
+        self._stable_w = bool(stable_width)
         # S09：弹窗内的临时状态（每次 open() 重建，不留跨次残留）
         self._rows = None           # 列表 Canvas
         self._bar = None            # 右侧 ThinBar（仅超行数时才建）
@@ -70,6 +75,9 @@ class GwCombo(tk.Frame):
         self._active = -1           # 键盘高亮行；-1 表示没有
         self._tip = None            # 长文本 Tooltip
         self._tip_after = None
+        # 2026-12-26：打开弹窗后焦点从根控件移到弹窗 Canvas 的那一瞬间，根控件与
+        # Toplevel 都会收到 <FocusOut>；这个闸让刚开的弹窗不被自己关掉
+        self._opening = False
 
         tk.Frame.__init__(self, parent, bg=pal["field"],
                           highlightthickness=1, highlightbackground=pal["border"],
@@ -101,6 +109,21 @@ class GwCombo(tk.Frame):
             pass
         self._arrow_items = _arrow_items
         self.arrow.pack(side="right", padx=(0, px(5)))
+        # 高度显式钉回「自然高度」：`pack_propagate(False)` 后高度不再自动取内层
+        # 最大值，不显式给就会塌成 1px。这里按「内层最高子控件 + 上下内边距 +
+        # 外框线」算——与传播开启时的实测值（41px）一致，主窗布局不位移
+        # （几何基线 0 差异）。2026-12-26 初版写成 `px(28)`（35px）导致主窗
+        # 整页上移 6px、几何回归 42 处/主题，已改回。
+        try:
+            _hl = int(self.cget("highlightthickness"))
+            _h = max(self.lbl.winfo_reqheight(), self.arrow.winfo_reqheight()) \
+                + 2 * int(pad_y) + 2 * _hl
+        except Exception:
+            _h = px(28)
+        try:
+            self.configure(height=_h)
+        except Exception:
+            pass
         for w in (self, self.lbl, self.arrow):
             w.bind("<Button-1>", self._toggle)
         # S09 ③：根控件上 Down/Up 直接换值，不必先展开。原先 Down 只是「展开」，
@@ -149,14 +172,30 @@ class GwCombo(tk.Frame):
 
     # ------------------------------------------------------------ 内部
     def _fit(self):
-        """宽度按「最长的一项」算，不跟着当前值跳"""
+        """宽度按「最长的一项」算，不跟着当前值跳（仅 `stable_width=True` 时生效）。
+
+        2026-12-26：初版把 `pack_propagate(False)` + `grid_propagate(False)`
+        无条件加进来，结果**主窗版式页那三颗下拉**（角色/字体/字号）也从
+        「按当前值收缩」(79px) 变成「按最长项撑开」(118/193px)——用户只要求
+        改任务中心，主窗布局却被顺带撑宽，几何基线 16 处/主题全红。
+        现在改为只有显式传 `stable_width=True` 的调用点（任务中心状态筛选）
+        才钉宽；其余照旧由 pack 传播决定请求宽，几何与基线完全一致。
+        """
         try:
             widest = max([self.font.measure(v) for v in self._values] or
                          [self.font.measure(self._value)])
         except Exception:
             widest = self._width_chars * 8
         widest = max(widest, self.font.measure("0") * self._width_chars)
-        self.configure(width=widest + _sp(self.px, "s5"))
+        w = widest + _sp(self.px, "s5")
+        self.configure(width=w)
+        if not self._stable_w:
+            return
+        try:
+            self.pack_propagate(False)
+            self.grid_propagate(False)
+        except Exception:
+            pass
 
     def _toggle(self, _e=None):
         if self._popup is not None:
@@ -288,7 +327,7 @@ class GwCombo(tk.Frame):
 
         # 键盘：全部绑在弹窗上，焦点在画布上时由 Tk 冒泡到弹窗
         pop.bind("<Escape>", lambda e: self._close())
-        pop.bind("<FocusOut>", lambda e: self._close())
+        pop.bind("<FocusOut>", self._on_focus_out)
         for seq, fn in (("<Down>", lambda: self._nav(1)),
                         ("<Up>", lambda: self._nav(-1)),
                         ("<Next>", lambda: self._nav(self.MAX_ROWS)),
@@ -314,9 +353,17 @@ class GwCombo(tk.Frame):
             y = self.winfo_rooty() - h - self.px(2)
         pop.geometry("%dx%d+%d+%d" % (w + 2, h, x, y))
         self._rows.focus_set()
+        self._opening = True
+        try:
+            self.after_idle(self._clear_opening)
+        except Exception:
+            self._clear_opening()
         # 高亮当前值并滚进可视区（第 12 项等高序号时打开就能看见自己在哪）
         self._paint_active()
         self._see_active()
+
+    def _clear_opening(self):
+        self._opening = False
 
     # -------------------------------------------------- S09 键盘与滚动
     def _wheel(self, step):
@@ -462,8 +509,25 @@ class GwCombo(tk.Frame):
     def _on_focus_out(self, _e=None):
         # 焦点离开根控件时若还开着弹窗，一并收掉（弹窗自己的 FocusOut 已管，
         # 这里兜住「点窗口别处」的情形）
-        if self._popup is not None:
-            self._close()
+        if self._popup is None:
+            return
+        # 2026-12-26：「按钮只能点一次，第二次点不开」——第一次选完 _close() 把
+        # 焦点留在根控件，再点 star 按钮时 open() 把焦点移进弹窗，根控件收到
+        # <FocusOut> 立刻把刚开的弹窗关掉。刚开那一瞬（_opening）不算离开；
+        # 焦点落点在弹窗子树内也不算离开。
+        if getattr(self, "_opening", False):
+            return
+        try:
+            f = self.focus_get()
+        except Exception:
+            f = None
+        if f is not None:
+            try:
+                if str(f) == str(self._popup) or str(f).startswith(str(self._popup) + "."):
+                    return
+            except Exception:
+                pass
+        self._close()
 
     def _hover(self, idx, on):
         if self._popup is None or not self._row_items:
@@ -505,6 +569,7 @@ class GwCombo(tk.Frame):
         焦点」的状态，Tab 一下会从窗口头重新数起，感觉像"跳走了"。
         """
         self._tip_hide()
+        self._opening = False
         if self._popup is not None:
             try:
                 self._popup.destroy()

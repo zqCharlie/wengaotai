@@ -141,6 +141,24 @@ def main():
     for frag in ("'rules/出厂规则.json'", "'manual'", "'tests', 'baseline'"):
         true("spec datas 指向 %s" % frag, frag in stxt)
 
+    print("\n八、spec 的 WENGAO_MODULES 与磁盘一一对应（2026-12-26 补）")
+    # 少列一个 → exe 里 ModuleNotFound（源码跑得通、exe 跑不通）；
+    # 多列一个 → 构建日志报 `ERROR: Hidden import 'xxx' not found`，但 PyInstaller
+    # 仍继续产出 exe，这条 ERROR 极易被当噪声忽略（gw_job 已搬到 app/ 层，ui/ 那份早没了）。
+    import glob
+    import re as _re
+    m = _re.search(r"WENGAO_MODULES\s*=\s*\[(.*?)\]", stxt, _re.S)
+    listed = set(_re.findall(r"'([\w.]+)'", m.group(1))) if m else set()
+    on_disk = set()
+    for layer in ("infra", "doc", "check", "app", "ui"):
+        for p in glob.glob(os.path.join(ROOT, "src", "wengao", layer, "*.py")):
+            name = os.path.splitext(os.path.basename(p))[0]
+            if name != "__init__":
+                on_disk.add("wengao.%s.%s" % (layer, name))
+    eq("清单里没有不存在的模块", sorted(listed - on_disk), [])
+    eq("磁盘上的模块都进了清单", sorted(on_disk - listed), [])
+    eq("清单条数与磁盘一致", len(listed), len(on_disk))
+
     print("\n结果：%s" % ("全部通过" if not FAILS else
                         "失败 %d 项：\n  %s" % (len(FAILS), "\n  ".join(FAILS))))
     return 0 if not FAILS else 1

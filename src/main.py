@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont
 
 from wengao.infra import gw_config
+from wengao.infra import gw_settings as S      # O20：设置文件的唯一读写入口
 from wengao.doc import gw_engine as E
 from wengao.check import gw_check as C
 from wengao.infra import gw_motion as MO
@@ -55,7 +56,7 @@ except Exception:
     pass
 
 APP_TITLE = "文稿台 · 公文排版"
-VERSION = "4.1.10"
+VERSION = "4.1.11"
 
 from wengao.infra import gw_tokens as T
 
@@ -207,6 +208,82 @@ def _settings_dir():
 
 def _settings_file():
     return P.settings_file()
+
+
+# 设置文件的**已知顶层键**。`save_settings()` 是从界面状态重建一份字典写入，
+# 凡不在这张表里的键一律视为「本程序不认识」，由 `_load_settings` 捞出来、
+# 写入时原样带回去（见 `save_settings` 里那段并集处理）。
+#
+# **为什么给一个函数而不是常量**：这张表必须跟着 `save_settings` 实际写出的键走，
+# 手工维护必然会漂——多一个少一个都不会报错，只会让某个键被当成「未知」然后
+# 反复搬来搬去，或者反过来把某个真未知键当成已知而抹掉。
+# `test_o20_wiring.py` 会拿真实写出的文件核对这张表，漂了就红。
+def save_settings_keys():
+    """`save_settings` 会写出的全部顶层键（含 schema_version 与 win_sizes）。"""
+    return frozenset((
+        # 文字样式（styles 全量 + 给老版本读的平铺镜像）
+        "styles", "font", "size", "title_font", "title_size",
+        "body_bold", "body_italic", "title_bold", "title_italic",
+        # 版面
+        "preset", "line", "unit", "indent", "margins",
+        # 输出
+        "pdf", "name_rule", "perf_log", "open_after", "out_dir", "use_dir",
+        # U05：作业历史保留策略（清理弹窗的默认选项 / 预览依据，不静默删）
+        "task_history",
+        # 校验与页码
+        "pagenum", "del_blank", "auto_check", "pos",
+        # 版头与版记
+        "header_on", "active_header", "headers",
+        "banji", "parts",
+        # 编辑器与预览
+        "editor", "preview_engine", "preview_engine_user", "inline_h2",
+        # 外观
+        "theme", "motion", "manual_show",
+        # 最近文件与规则覆盖
+        "recent", "overrides",
+        # 窗口几何与二级窗尺寸
+        "geom", "win_sizes",
+        # 结构版本
+        "schema_version",
+    ))
+
+
+class ReadOnlySettings(dict):
+    """只读的设置视图：能读、能 `get`、能 `in`，**改就抛 `TypeError`**。
+
+    O20 第 5 条要求「启动只读一次设置并组成只读快照传入 App，避免多次读取不一致」。
+    只做到「读一次」不够——真正的风险是**读完之后被就地改写**：
+    `_load_settings` 拿到的那份 dict 如果被某个函数顺手 `s["theme"] = ...`，
+    `_peek_settings()` 之后再读就拿到了与实际文件不符的值，而且没有任何报错。
+
+    继承 `dict` 而不是自己写一个 Mapping，是为了让 `isinstance(s, dict)` 仍然成立
+    ——`_load_settings` 里到处是 `isinstance(styles, dict)` 这类判断，
+    换个类型会让那些分支悄悄走错路。这里只禁掉"写"的入口。
+
+    ⚠ **只禁顶层写入**，嵌套的 `styles` / `margins` 里那些 dict 仍是普通 dict。
+    要拦嵌套得递归包一遍，代价是每次 `s["styles"]` 都要新建对象、且下游
+    `dict(styles)` 之类的操作语义都会变。本项目的实际风险在顶层（`_load_settings`
+    只读、`save_settings` 从界面状态重建），所以按需只守顶层，并在 docstring 里
+    写明这个边界——**假的安全感比没有防护更糟**。
+    """
+
+    def __init__(self, data=None):
+        dict.__init__(self, data or {})
+
+    def _deny(self, *a, **kw):
+        raise TypeError("设置快照是只读的：请在界面状态上改，"
+                        "再由 save_settings() 统一写盘")
+
+    __setitem__ = _deny
+    __delitem__ = _deny
+    pop = _deny
+    popitem = _deny
+    clear = _deny
+    update = _deny
+    setdefault = _deny
+
+    def __hash__(self):
+        return id(self)
 RECENT_MAX = 10         # 空列表页「最近」最多记这么多条（文件与目录混排）
 
 
@@ -1799,6 +1876,13 @@ class App:
         self.name_rule = tk.StringVar(value=NAMING.DEFAULT)
         # O19：慢操作日志开关。默认关——只是打开软件不该在磁盘上留日志。
         self.perf_log = tk.BooleanVar(value=False)
+        # U05：任务历史保留策略（清理弹窗的默认选项）。**不是自动清理开关**，
+        # 只在用户点「清理历史」时作为预览依据；对象形式，由 _load_settings 填。
+        try:
+            from wengao.infra import gw_settings as _S_U05
+            self.task_history = dict(_S_U05.TASK_HISTORY_DEFAULT)
+        except Exception:
+            self.task_history = {"mode": "count", "keep": 100, "days": 90}
         self.add_pagenum = tk.BooleanVar(value=True)
         self.del_blank = tk.BooleanVar(value=True)
         self.header_on = tk.BooleanVar(value=False)
@@ -1858,6 +1942,13 @@ class App:
         # 迭代11：更新源 / 间隔 / 是否自动检查全部由 gw_update_config.py 与管理员
         # 环境变量决定，客户端不提供更新设置项（设置窗不再有「更新」页）。
         self.update_mgr = None
+        # O20：设置文件的写回闸与「一次性告知」文案。
+        # `_settings_writable` 在读到高版本文件时被关掉——写回会把新版本才有的键抹掉；
+        # `_settings_notice` 是给用户的一句话（损坏已恢复 / 版本过高），
+        # 由 `_show_settings_notice()` 在启动后非阻塞地弹一次。
+        self._settings_writable = True
+        self._settings_notice = ""
+        self._settings_save_failed = False
         self._init_window()
         self._init_fonts()
         self.toast = UI.Toast(self.root, self._pal, self.px, self.f_ui_s)
@@ -1871,6 +1962,9 @@ class App:
         self._refresh_header_ui()
         self._poll()
         self._maybe_show_manual()
+        # O20：设置损坏已恢复 / 被更新版本写过——这两件事用户必须知道，
+        # 但不能挡住启动，所以放在窗口出来之后用 toast 说一次。
+        self.root.after(900, self._show_settings_notice)
         # O14/O15：启动清理陈旧临时目录 + 提示未完成批次（只提示，不自动跑）
         self.root.after(300, self._startup_sweep)
         self._init_updates()
@@ -1887,23 +1981,50 @@ class App:
                 pass
 
     # ---------------------------------------------------------------- 基建
+    def _peek_settings(self):
+        """启动早期只看一眼设置（取主题/动效/预览内核），**不迁移、不写盘、不改名**。
+
+        O20 第 5 条：**一次读盘，之后全用同一份快照。**
+
+        原来这里有 5 次独立读盘，按启动顺序是：
+        `_peek_theme` → `_peek_motion` → `_peek_engine` → `_load_settings`
+        → `_load_win_sizes`。同一份文件在一秒内读五遍，问题不只是慢：
+        **任何一次读到的内容都可能不一样**。用户在启动那一秒里正好点了保存、
+        或者杀毒软件正在改写文件、或者第一次读触发了迁移写回，后面的读取就会
+        拿到与前面不同的内容——表现是「主题先闪一下旧色再变」「动效设置没生效」
+        这类很难复现的怪事。
+
+        现在改为：第一次调用时读一遍（`write_back=False` + `recover=False`，
+        界面还没建，绝不能动用户文件），结果缓存成 `ReadOnlySettings`。
+        后面四处全部读同一份缓存，App 内部就**不存在「两次读到不同设置」**这种状态。
+
+        快照只读的意义：`_load_settings` 之后任何代码想顺手改 `self._settings_snapshot["theme"]`，
+        会拿到 `TypeError` 而不是「改了但下次读又不一样」。写设置只能走
+        `save_settings()`（从界面状态重建），路径唯一。
+
+        真正的迁移与损坏恢复仍然只发生在 `_load_settings()` 里——
+        那时窗口已建好，能提示用户。
+        """
+        snap = getattr(self, "_settings_snapshot", None)
+        if snap is not None:
+            return snap
+        try:
+            data, _info = S.load(_settings_file(), write_back=False, recover=False)
+            snap = ReadOnlySettings(data if isinstance(data, dict) else {})
+        except Exception:                      # noqa: BLE001  启动路径不许抛
+            snap = ReadOnlySettings({})
+        self._settings_snapshot = snap
+        return snap
+
     def _peek_theme(self):
         """界面还没建就要知道用哪套色，所以先单独读一次设置文件"""
-        try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                k = (json.load(f) or {}).get("theme")
-            return k if k in dict(THEME_ORDER) else "gbold"
-        except Exception:
-            return "gbold"
+        k = self._peek_settings().get("theme")
+        return k if k in dict(THEME_ORDER) else "gbold"
 
     def _peek_motion(self):
         """动效偏好：auto=跟系统、on=减少动效、off=不减少"""
-        try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                v = (json.load(f) or {}).get("motion")
-            return v if v in ("auto", "on", "off") else "auto"
-        except Exception:
-            return "auto"
+        v = self._peek_settings().get("motion")
+        return v if v in ("auto", "on", "off") else "auto"
 
     def _peek_engine(self):
         """预览画法偏好：auto=自动（WPS 优先）、paint=内置渲染、word、wps。
@@ -1912,17 +2033,13 @@ class App:
         「预览用」下拉里手动选过（没有 preview_engine_user 标记），就当没设过，
         按新默认来；手动选过 paint 的照旧保留。
         """
-        try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                s = json.load(f) or {}
-            v = s.get("preview_engine")
-            if v not in ("paint", "auto", "word", "wps"):
-                return "auto"
-            if v == "paint" and not s.get("preview_engine_user"):
-                return "auto"
-            return v
-        except Exception:
-            return "auto"          # 头一次跑（没有设置文件）：按新默认来
+        s = self._peek_settings()
+        v = s.get("preview_engine")
+        if v not in ("paint", "auto", "word", "wps"):
+            return "auto"
+        if v == "paint" and not s.get("preview_engine_user"):
+            return "auto"
+        return v
 
     def reduce_motion(self):
         """当前是否该把动效降为瞬时（系统设置 + 手动覆盖，任一要求减少就减少）"""
@@ -2190,28 +2307,32 @@ class App:
     # 三份复制粘贴的 _center / 父窗 +80 硬偏移），页脚 6/5/5/2/2/0 颗，
     # 设置窗还在标题栏写「设置」、窗内又写一遍。外壳只实现一次，窗只管内容。
     def _sheet(self, title, w=None, h=None, resizable=False, remember=None,
-               exact=False, minsize=None):
+               exact=False, minsize=None, parent=None):
         """开一张纸：只写窗口名（窗内不再重复同一句话），其余交给 _sheet_done。
 
         `exact=True` 表示 w/h 就是要的像素，不参与 640/700/760/880 宽度阶梯
         （设置窗改成可调整大小后要 780 这种非阶梯值，硬套阶梯会被拉回 760）。
         `minsize=(w,h)` 给可调整窗一个明确下限，缺省用 remember 的 640×440。
+        `parent` 传「开这张弹窗的那个二级窗」：从主窗的排版规则里点「改」
+        弹出的编辑框，如果父仍是主窗，关掉后 Windows 会把激活还给主窗，
+        规则窗被盖到底下——用户说「保存或取消回不到排版规则界面了」。
         """
-        win = tk.Toplevel(self.root, bg=PAPER)
-        self._sheet_init(win, title, w, h, resizable, remember, exact, minsize)
+        win = tk.Toplevel(parent or self.root, bg=PAPER)
+        self._sheet_init(win, title, w, h, resizable, remember, exact, minsize,
+                         parent=parent)
         return win
 
     def _sheet_init(self, win, title, w=None, h=None, resizable=False, remember=None,
-                    exact=False, minsize=None):
+                    exact=False, minsize=None, parent=None):
         """类式弹窗用：self 已经是 Toplevel，只在它身上补齐外壳参数。"""
         win.title(title)
-        win.transient(self.root)
+        win.transient(parent or self.root)
         win.configure(bg=PAPER)
         if not resizable:
             win.resizable(False, False)
         win._sheet = {"w": w, "h": h, "resizable": bool(resizable),
                       "remember": remember, "exact": bool(exact),
-                      "minsize": minsize}
+                      "minsize": minsize, "parent": parent}
         win.bind("<Escape>", lambda e: win.destroy())
 
     def _sheet_foot(self, win, body=None, ok_text=None, on_ok=None, cancel_text="关闭",
@@ -2276,20 +2397,18 @@ class App:
     def _sheet_toolwin(self, win, head=None, f11=True, tip_zoom=None):
         """二级「可调整工具窗」统一规范（S06）：规则 / 格式校验 / 手册 / 设置共用。
 
-        要做四件事，全部一次实现，避免每个窗各写一套：
+        要做三件事，全部一次实现，避免每个窗各写一套：
 
         1. **解 transient**：Windows 上从属窗的标题栏常只剩关闭按钮，「能拖边角
            改大小，却看不到最小化/最大化」看着像坏了。清掉 transient 后系统三颗
            按钮齐全；模态感改由 `grab_set` 保证（见 `_sheet_done(grab=True)`）。
-        2. **头部图标按钮**：右上角一颗 `IconButton`，图标随窗口状态在
-           maximize / restore 之间切换，Tooltip 同步换字（S12 的统一图标层）。
-        3. **双击头部**切换最大化：这是 Windows 的默认手感，用户不用先找按钮。
-        4. **F11** 切换（手册必留，其余可选）：与头部按钮走同一个 toggle。
+        2. **双击头部**切换最大化：这是 Windows 的默认手感，用户不用先找按钮。
+        3. **F11** 切换（手册必留，其余可选）：与头部双击走同一个 toggle。
 
-        `head` 传窗口自己的头部 Frame——图标按钮就放在它右侧，不新增任何
-        一行布局，所以几何基线不受影响。返回这颗按钮，便于调用方改样式。
+        当初还在这里造过一颗「窗内最大化图标按钮」（曾挂在窗口属性上）。标题栏
+        已有系统最大化按钮后，它是重复入口；在部分主题下图标还渲染成空方框。
+        现已去掉——`head`、`tip_zoom` 仍收下只为不动五个调用点的签名。
         """
-        p = self.px
         try:
             win.transient("")
         except Exception:
@@ -2308,37 +2427,19 @@ class App:
                 pass
             return "break"
 
-        btn = None
         if head is not None:
-            zoom_tip = tip_zoom or "最大化"
-            btn = self.icon_btn(head, "maximize" if not _is_zoomed() else "restore",
-                                toggle, size="s", tip=zoom_tip, surface=head.cget("bg"))
-            btn.pack(side="right", padx=(0, p(2)))
-            win._zoom_btn = btn
             # 双击头部任意空白处 = 最大化/还原（与系统标题栏行为一致）
-            for w in (head,):
-                try:
-                    w.bind("<Double-Button-1>", toggle, add="+")
-                except Exception:
-                    pass
+            try:
+                head.bind("<Double-Button-1>", toggle, add="+")
+            except Exception:
+                pass
 
-        def _sync(_e=None):
-            if btn is None or not btn.winfo_exists():
-                return
-            z = _is_zoomed()
-            want = "restore" if z else "maximize"
-            if btn.icon() != want:
-                btn.set_icon(want, "还原" if z else (tip_zoom or "最大化"))
-        try:
-            win.bind("<Configure>", lambda e: _sync() if e.widget is win else None, add="+")
-        except Exception:
-            pass
         if f11:
             try:
                 win.bind("<F11>", toggle)
             except Exception:
                 pass
-        return btn
+        return None
 
     def _sheet_done(self, win, grab=True, focus=None):
         """量内容 → 定尺寸（三档）→ 居父窗 → 锁最小/最大 → 抢焦点。"""
@@ -2394,6 +2495,13 @@ class App:
                         pass
             win.bind("<Configure>", _remember, add="+")
         r = self.root
+        par = cfg.get("parent")
+        if par is not None:
+            try:
+                if par.winfo_exists() and par.winfo_viewable():
+                    r = par
+            except Exception:
+                r = self.root
         x = r.winfo_rootx() + max(0, (r.winfo_width() - w) // 2)
         y = r.winfo_rooty() + max(0, (r.winfo_height() - h) // 3)
         fit_size(win, w, h, x, y)
@@ -2446,34 +2554,61 @@ class App:
                     body[str(k)] = [int(v[0]), int(v[1])]
                 except Exception:
                     continue
+            # O20：高版本文件下**连尺寸都不能写**。这是整体重写设置文件
+            # （读全量 → 加一段 → 写回），跟 save_settings 犯的是同一个错：
+            # 用旧结构写回去，新版本才有的键就没了。拖动一次设置窗就够触发，
+            # 比「改设置」更容易撞上，所以这道闸必须和 save_settings 一致。
+            if not getattr(self, "_settings_writable", True):
+                return
             path = _settings_file()
+            # O20：读写都走 gw_settings，与 save_settings 用同一套原子写与损坏判定。
+            # 这里**不迁移、不改名**（`allow_migrate=False`、`recover=False`）：
+            # 尺寸只是窗口状态，为它触发一次迁移/把用户的损坏文件改名搬走都不合适，
+            # 正经的迁移与恢复在 `_load_settings()` 里做一次就够了。
             data = {}
             if os.path.exists(path):
                 try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        data = json.load(f) or {}
+                    data, _info = S.load(path, allow_migrate=False, write_back=False,
+                                         recover=False)
+                    data = data if isinstance(data, dict) else {}
                 except Exception:
                     data = {}
             if data.get("win_sizes") == body:
                 return
             data["win_sizes"] = body
-            os.makedirs(_settings_dir(), exist_ok=True)
-            tmp = path + ".gwtmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, path)
+            if "schema_version" not in data:
+                data["schema_version"] = S.SCHEMA
+            S.save(path, data, keep_last_good=False)
         except Exception:
-            pass
+            # 尺寸记不住的后果只是「下次开窗回到默认大小」，不值得打断用户，
+            # 但也不能完全无声——留一条日志备查（与 save_settings 的处理不同：
+            # 那里丢的是用户的排版配置，必须显式提示）。
+            try:
+                from wengao.infra import gw_log as L
+                L.log("settings.win_sizes_failed", module="settings", level="warn")
+            except Exception:
+                pass
 
     def _load_win_sizes(self):
-        """S05 ①：读回上次记住的二级窗尺寸；坏数据直接丢，别让它把窗口卡死。"""
+        """S05 ①：读回上次记住的二级窗尺寸；坏数据直接丢，别让它把窗口卡死。
+
+        O20 第 5 条：**不再自己读盘**，直接用 `_peek_settings()` 建立的那份快照。
+        它是启动期第 5 次读盘，原本与前面四次各读各的——同一个文件一秒内读五遍，
+        任一次赶上文件正在被改写，读到的 `win_sizes` 就可能与前四次里的某个值不一致。
+
+        为什么不担心「尺寸可能是过期的」：`win_sizes` 只在用户拖动二级窗时由
+        `_save_win_sizes()` 写入，启动那一刻它要么与磁盘一致、要么是上一次运行
+        留下的值——正是我们要恢复的那个值。而 `_load_settings()` 已经把磁盘上
+        最新的一份读成了快照，所以这里取到的就是最新值。
+
+        显式不看脏数据：尺寸怪值（0/负/离谱大数）一律丢弃，宁可用默认尺寸，
+        也不把窗口摆成看不见的样子。
+        """
         out = {}
         try:
-            path = _settings_file()
-            if not os.path.exists(path):
+            data = self._peek_settings()
+            if not isinstance(data, dict):
                 return out
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f) or {}
             raw = data.get("win_sizes") or {}
             if isinstance(raw, dict):
                 for k, v in raw.items():
@@ -2498,13 +2633,16 @@ class App:
         self._btn_paint(b)
         return b
 
-    def _confirm(self, title, body, ok_text="确定", danger=False, on_ok=None, note=""):
+    def _confirm(self, title, body, ok_text="确定", danger=False, on_ok=None, note="",
+                 parent=None):
         """自绘确认框：替掉系统 messagebox（Windows 上那是 2005 年的蓝框）。
 
         危险操作默认焦点落在「取消」——不许 Enter 一路撞过去。
+        `parent` 传开这张确认框的二级窗：否则它认主窗作父，关掉后
+        激活回到主窗，把后面的规则窗盖住。
         """
         p = self.px
-        win = self._sheet(title, w=420)
+        win = self._sheet(title, w=420, parent=parent)
         box = tk.Frame(win, bg=PAPER)
         box.pack(fill="both", expand=True, padx=p(22), pady=(p(24), 0))
         # 标题栏已经写了这件事，窗内不再复述一遍；正文直接用主字号，读起来才是"一句话问清"
@@ -2524,7 +2662,35 @@ class App:
             self._btn_tone(win._ok_btn, "danger")
         self._sheet_done(win, grab=True,
                          focus=win._cancel_btn if danger else win._ok_btn)
+        if parent is not None:
+            self._child_guard(parent, win, grab=True)
         return win
+
+    def _child_guard(self, parent, dlg, grab=True):
+        """子弹窗销毁后把焦点（与模态 grab）还给开它的那个二级窗。
+
+        只把父窗口改成 `parent` 还不够——Tk 的 grab 是**全局单槽**：子窗
+        `grab_set()` 时把二级窗的 grab 顶掉，子窗销毁后 Tk 直接清空 grab，
+        不会自动还回去；此时 Windows 把激活交给主窗，用户就「保存或取消
+        回不到排版规则界面」。销毁路径有多条（保存 / 恢复国标 / 取消 / Esc /
+        ×），统一挂在 `<Destroy>`，漏一条就少一种关法。
+
+        `grab=False` 用于本来就不抓模态的窗（如任务中心），只抬升与给焦点。
+        """
+        def _restore(_e=None):
+            try:
+                if not parent.winfo_exists():
+                    return
+                parent.lift()
+                if grab:
+                    parent.grab_set()
+                parent.focus_set()
+            except Exception:
+                pass
+        try:
+            dlg.bind("<Destroy>", lambda e: _restore() if e.widget is dlg else None, add="+")
+        except Exception:
+            pass
 
     def _menu(self, parent=None, popup=True):
         """菜单的唯一工厂（S02，质检报告第8章）。
@@ -2611,19 +2777,32 @@ class App:
             pass
         self.root.configure(menu=bar)
 
-        # T14（质检报告第6章）：省略号按 Windows 惯例走——会弹出选择框/二级对话框的
-        # 动作加「…」（打开文件…、添加文件夹…），当场执行的不加（清空列表、退出）。
-        # 原先注释写「一律不带省略号」，而规则窗、红头页又带着「…」，两头不一致；
-        # 现在统一成「弹框才带」，注释也跟着改成这句。
+        # U01（Batch10 10F）：菜单/按钮的**静态文案一律不用省略号**，
+        # 不管它会不会弹二级对话框。
+        #
+        # 这条口径改过两次，记清楚，别再翻回去：
+        #   v3 之前：「一律不带省略号」
+        #   T14：改成 Windows 老惯例「会弹框的加…，当场执行的不加」——于是
+        #        打开文件… / 添加文件夹… / 任务中心… 都带上了，而规则窗、
+        #        红头页那边又没带，同一界面上两头不一致。
+        #   现行（U01）：全部去掉。界面里 12 处带「…」的静态文案逐个改成不带；
+        #        唯一的例外见下面两条。
+        #
+        # 仍然保留「…」的只有两类，都不属于静态文案：
+        #   · 运行时进度/状态文本：正在下载更新…、准备下载…、正在连接…（不是按钮也不是菜单项，
+        #     它表达"还在进行"，去掉省略号反而像完成态）
+        #   · 文本溢出截断：「…另有 N 份」、`elide_*` 产出的单字符 …（通用截断提示）
+        # 判断一个「…」该不该留，看它是**写死的界面文案**还是**运行时算出来的字**：
+        # 前者一律删，后者一律留。`tests/test_ui_no_ellipsis.py` 按这条口径静态扫描。
         m_file = _menu(bar)
-        m_file.add_command(label="打开文件…", accelerator="Ctrl+O",
+        m_file.add_command(label="打开文件", accelerator="Ctrl+O",
                            command=self.add_files)
-        m_file.add_command(label="添加文件夹…", accelerator="Ctrl+Shift+O",
+        m_file.add_command(label="添加文件夹", accelerator="Ctrl+Shift+O",
                            command=self.add_folder)
         m_file.add_separator()
         # O10：任务中心放在「文件」组里紧邻输出目录——它回答的是
         # 「我刚排的那批去哪了」，与文件同属"东西在哪"这一类。
-        m_file.add_command(label="任务中心…", accelerator="Ctrl+T",
+        m_file.add_command(label="任务中心", accelerator="Ctrl+T",
                            command=self.open_task_center)
         m_file.add_command(label="打开输出文件夹", command=self._open_out)
         m_file.add_command(label="清空列表", command=self.clear_files)
@@ -2678,7 +2857,7 @@ class App:
         m_help.add_command(label="检查更新", command=self.check_updates)
         m_help.add_separator()
         m_help.add_command(label="关于文稿台", command=self.open_about)
-        m_help.add_command(label="导出诊断包…", command=self.export_diag)
+        m_help.add_command(label="导出诊断包", command=self.export_diag)
         bar.add_cascade(label="帮助", menu=m_help)
 
         # 快捷键只在主窗生效：弹窗自己会在 <Escape> 上退，别让 Ctrl+O 在弹窗里也弹文件框
@@ -2812,16 +2991,22 @@ class App:
 
     def _usage_seen(self):
         """有没有使用记录：关窗必写设置文件，所以配置存在 = 用过一次；
-        再退一步看排版历史/最近文件，防止只删了配置但确实用过。"""
+        再退一步看排版历史/最近文件，防止只删了配置但确实用过。
+
+        O20：读文件改走 `gw_settings`，且 `recover=False`——这只是「判断有没有用过」，
+        不该因为一次探测就把用户的损坏设置文件改名搬走。
+        """
         try:
             if os.path.isfile(_settings_file()):
+                try:
+                    data, _info = S.load(_settings_file(), allow_migrate=False,
+                                         write_back=False, recover=False)
+                    if isinstance(data, dict) and data.get("recent"):
+                        return True
+                except Exception:                      # noqa: BLE001
+                    pass
+                # 文件存在就算用过（哪怕内容为空/损坏）——关窗时才写，存在即用过
                 return True
-        except Exception:
-            pass
-        try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                if (json.load(f) or {}).get("recent"):
-                    return True
         except Exception:
             pass
         try:
@@ -2879,6 +3064,40 @@ class App:
         try:
             self.root.after(500, self.open_manual)
         except Exception:
+            pass
+
+    def _show_settings_notice(self):
+        """O20：把 `_load_settings` 攒下的那句话，启动后非阻塞地告诉用户一次。
+
+        为什么必须有这一步：设置损坏被恢复成默认值、或设置被更新版本写过，
+        这两件事用户都**必须知道**——前者他昨天的排版参数全没了，后者他这次改的
+        东西不会被保存。以前这两种情况都是 `except Exception: return` 一声不响。
+
+        用 toast 而不是对话框：这是告知，不是需要用户当场决策的事，不该挡住启动。
+        `_settings_notice` 弹过就清空，同一进程里不重复打扰。
+
+        注意开头那道存活检查：本方法由 `after(900, ...)` 排队，用户完全可能在这
+        900 毫秒里就关掉窗口（或程序被强杀一半）。此时 `toast.show` 会碰已销毁的
+        widget，Tk 抛 `invalid command name`——不是崩溃，但会在控制台留一段
+        谁也看不懂的红字，反而把真正的问题盖住。
+        """
+        text = getattr(self, "_settings_notice", "")
+        if not text:
+            return
+        self._settings_notice = ""
+        try:
+            if not self.root.winfo_exists():
+                return
+        except Exception:                      # noqa: BLE001  窗口已没了就别弹
+            return
+        try:
+            self.toast.show(text, "warn", ms=9000)
+        except Exception:                      # noqa: BLE001  提示失败不影响启动
+            pass
+        try:
+            from wengao.infra import gw_log as L
+            L.log("settings.notice", module="settings", level="warn", text=text)
+        except Exception:                      # noqa: BLE001
             pass
 
     def _about(self):
@@ -3451,7 +3670,7 @@ class App:
         # 单栏模式下「添加文件」已经在上面那条入口里，这里只留「更多」，
         # 免得同一屏出现两颗一模一样的按钮（v3.5 之前正是两颗）。
         self.more_menu = self._menu(ops)
-        self.more_menu.add_command(label="添加文件夹…", command=self.add_folder)
+        self.more_menu.add_command(label="添加文件夹", command=self.add_folder)
         self.more_menu.add_separator()
         self.more_menu.add_command(label="打开输出文件夹", command=self._open_out)
         self.more_menu.add_command(label="重新开始", command=self.reset_all)
@@ -5190,6 +5409,20 @@ class App:
         self._log("动效：%s" % {"auto": "跟系统设置", "on": "已减少",
                               "off": "正常"}[self.motion_pref], "dim")
 
+    def _drop_settings_snapshot(self):
+        """丢弃设置快照，下次读取重新从磁盘取（O20 第 5 条的配套件）。
+
+        **为什么必须有这个函数**：快照一旦缓存，就假定「设置文件的位置和内容
+        在本进程内不会被动改变」。这个假定在改数据目录时立刻失效——
+        设置文件会跟着 `P.set_data_root()` 搬到新根下，旧快照仍指向**旧路径的内容**。
+        之后 `_load_win_sizes()`、`_peek_*` 全拿到搬走前的数据，界面上就会出现
+        「数据目录已经改名了，但窗口尺寸/主题还是旧的」，而且没有任何报错。
+
+        同理适用于任何「文件被整体换掉」的场景（将来的导入设置、恢复备份）。
+        **缓存的地方必须配一个能主动失效的出口**，否则它就是一个不会报错的错误源。
+        """
+        self._settings_snapshot = None
+
     # ---------------------------------------------------------------- 数据目录
     def _change_data_root(self):
         """改数据根目录并迁移：配置/缓存/临时/日志/作业整体搬家"""
@@ -5210,6 +5443,10 @@ class App:
             self.storage_lbl.configure(text=new_root)
         except Exception:
             pass
+        # O20 第 5 条：设置文件跟着搬家了，旧快照必须作废。
+        # 放在 save_settings() 之前——顺序反了的话，save_settings 内部的
+        # `_settings_unknown` 还是旧路径那份，会把旧目录的未知键写进新目录。
+        self._drop_settings_snapshot()
         self.save_settings()
         self._notify("数据目录已迁到 %s" % new_root, "ok")
 
@@ -5236,6 +5473,8 @@ class App:
             self.storage_lbl.configure(text=root)
         except Exception:
             pass
+        # O20 第 5 条：同上，位置变了快照就得作废
+        self._drop_settings_snapshot()
         self.save_settings()
         self._notify("数据目录已回到默认：%s" % root, "ok")
 
@@ -5418,7 +5657,7 @@ class App:
         acts.pack(fill="x", pady=(self.px(6), 0), **pad)
         hdr_menu = self._menu(acts)
         hdr_menu.add_command(label="编辑这个红头", command=self.edit_header)
-        hdr_menu.add_command(label="从模板库选…", command=self.open_templates)
+        hdr_menu.add_command(label="从模板库选", command=self.open_templates)
         # 两颗按钮先并进一个右对齐的小框：直接 pack 进 acts 时，
         # 后 pack 的那颗会把前面的挤成整行宽（Tk 的 side 对齐不给宽度分配）。
         actbox = tk.Frame(acts, bg=PANEL)
@@ -5744,21 +5983,76 @@ class App:
             wiz.act("cancel")
             self._refresh_actions()
 
+    def _export_targets(self):
+        """第三步「导出」要带出去的稿子：所有已排好且有结果的条目。
+
+        迭代24（用户）：「多个文件同时排版的时候，节点3只导出保存了第一个」。
+        以前这里只看 `wiz.current` 那一份；批量排版时其余文件根本没有出口。
+        只挑「可导出」的（有 out、没过期），失败的/未排的留在列表里说明原因，
+        不因为一份没排成把整批导出都挡死。
+        """
+        out = []
+        for i, f in enumerate(getattr(self, "files", []) or []):
+            if not f.get("out"):
+                continue
+            if not os.path.exists(f["out"]):
+                continue
+            if getattr(self, "wiz", None) is not None and getattr(self.wiz, "stale", False):
+                continue
+            out.append(i)
+        return out
+
+    def _remember_export_dir(self, path_or_dir):
+        """把节点3 选定的导出位置记进当前作业（任务中心「输出目录」显示用）。
+
+        只写 `spec.export_dir` 并落盘，**不动 `spec.out_dir`**：后者是排版落点，
+        改了会让重跑/续跑把成品写进导出目录。返回是否写成功。
+        """
+        d = path_or_dir or ""
+        if not d:
+            return False
+        try:
+            if not os.path.isdir(d):
+                d = os.path.dirname(os.path.abspath(d))
+        except Exception:
+            return False
+        if not d:
+            return False
+        job = getattr(self, "current_job", None)
+        if job is None:
+            return False
+        try:
+            job.spec.export_dir = d
+            job.save(event="export_dir", dir=d)
+            return True
+        except Exception:
+            return False
+
     def export_result(self, path=None):
-        """第三步「导出」：另存已排好的 docx。path 为空时弹保存框。"""
+        """第三步「导出」：把已排好的 docx 另存到用户指定的位置。
+
+        单文件：仍走「另存为」对话框（保持既有行为与测试口径）。
+        多文件：选一个导出目录，把每一份排好的稿子按原文件名放进去，
+                并一起带上同名 PDF；不再只保存第一份。
+        """
         if not self.files:
             self._notify("还没有可导出的文件")
             return False
-        cur = min(self.wiz.current, len(self.files) - 1)
-        f = self.files[cur]
         ok, why = self.wiz.can_export()
         if not ok:
             self._notify(why)
             return False
-        src = f.get("out") or ""
-        if not src or not os.path.exists(src):
+        targets = self._export_targets()
+        if not targets:
             self._notify("找不到排版结果，请重新排版")
             return False
+        if len(targets) > 1 and path is None:
+            return self._export_many(targets)
+        cur = min(self.wiz.current, len(self.files) - 1)
+        if cur not in targets:
+            cur = targets[0]
+        f = self.files[cur]
+        src = f.get("out") or ""
         if path is None:
             name = os.path.splitext(os.path.basename(src))[0]
             path = filedialog.asksaveasfilename(
@@ -5785,11 +6079,73 @@ class App:
         self.wiz.exported[cur] = path
         # 迭代18（质检 Q3）：文件条目上也记一份导出路径，供更新前「未导出拦截」判断
         f["exported_path"] = path
+        self._remember_export_dir(os.path.dirname(path))
         self._log("已导出：%s%s" % (path, "（含同名 PDF）" if pdf_dst else ""), "ok")
         self._notify("已导出 %s" % os.path.basename(path), "ok")
         # 导出成功 = 这一批做完了：进第 4 步「完成」，节点条上的终点亮起来
         try:
             self.wiz.act("export", out=path)
+            self.show_step(3)
+        except Exception:
+            self._refresh_actions()
+        return True
+
+    def _export_many(self, targets):
+        """多文件导出：选目录 → 逐份按原文件名另存（带同名 PDF）→ 进完成页。
+
+        任何一份失败都记账但不中断其余：用户要的是「都带出来」，不是
+        「第一份失败就全部作废」。全部失败才返回 False。
+        """
+        start = self._export_dir_for(self.files[targets[0]])
+        d = filedialog.askdirectory(parent=self.root, title="选择导出目录",
+                                    initialdir=start, mustexist=False)
+        if not d:
+            return False
+        d = os.path.abspath(d)
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception as ex:
+            self._notify("导出失败：%s" % ex, "err")
+            return False
+        done, failed, skipped = [], [], []
+        with_pdf = 0
+        for i in targets:
+            f = self.files[i]
+            src = f.get("out") or ""
+            dst = os.path.join(d, os.path.basename(src))
+            if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):
+                # 工作区恰好就是导出目录：同路径不用复制，仍记为已导出
+                skipped.append(i)
+            else:
+                try:
+                    shutil.copy2(src, dst)
+                    pdf_src = C.sibling_pdf(src)
+                    if pdf_src:
+                        pdf_dst = os.path.splitext(dst)[0] + ".pdf"
+                        if os.path.normcase(os.path.abspath(pdf_src)) != \
+                                os.path.normcase(os.path.abspath(pdf_dst)):
+                            shutil.copy2(pdf_src, pdf_dst)
+                        with_pdf += 1
+                except Exception as ex:                # noqa: BLE001
+                    failed.append((os.path.basename(src), str(ex)))
+                    continue
+            done.append(i)
+            self.wiz.exported[i] = dst
+            f["exported_path"] = dst
+        if not done and failed:
+            self._notify("导出失败：%s" % failed[0][1], "err")
+            return False
+        self._remember_export_dir(d)
+        if failed:
+            self._log("导出 %d 份，%d 份失败：%s"
+                      % (len(done), len(failed),
+                         "、".join(n for n, _ in failed[:3])), "err")
+        self._log("已导出 %d 份到：%s%s"
+                  % (len(done), d, "（其中 %d 份含同名 PDF）" % with_pdf if with_pdf else ""),
+                  "ok")
+        self._notify("已导出 %d 份到 %s" % (len(done), d), "ok")
+        try:
+            self.wiz.act("finish")
             self.show_step(3)
         except Exception:
             self._refresh_actions()
@@ -6186,16 +6542,74 @@ class App:
             tk.Label(row, text=os.path.basename(out or f["path"]), font=self.f_ui_s,
                      fg=INK if out else FAINT, bg=PAPER, anchor="w").pack(side="left")
             if out:
+                # 迭代24（用户）：「节点4完成，所在目录应该打开的是节点3选择的
+                # 导出目录；而不是 tmp 文件夹目录，这个文件夹完成之后会被清理」
                 tk.Label(row, text="所在目录", font=self.f_ui_xs, fg=SEAL, bg=PAPER,
                          cursor="hand2").pack(side="left", padx=(self.sp("s4"), 0))
                 row.winfo_children()[-1].bind(
-                    "<Button-1>", lambda e, p=out: self._safe_open(os.path.dirname(p)))
+                    "<Button-1>", lambda e, ff=f: self._open_done_dir(ff))
         if total > 8:
             tk.Label(box, text="…另有 %d 份" % (total - 8), font=self.f_ui_xs,
                      fg=FAINT, bg=PAPER).pack(anchor="w")
 
+    def _open_done_dir(self, f=None):
+        """完成页「所在目录」：打开导出目录（没有导出位置才退到源文件目录）。"""
+        d = self._done_dir_for(f)
+        if d:
+            self._safe_open(d)
+        else:
+            self._notify("导出目录已不存在（可能被移走了）。", "warn")
+
+    def _done_dir_for(self, f=None):
+        """完成页「所在目录」/「打开输出文件夹」的目录口径（迭代24）。
+
+        优先级：该份的导出位置 → 本批导出目录（节点3 选定）→ 自定义输出目录
+        → 源文件目录。**绝不返回 `temp/排版结果`**：那是排版中间工作区，
+        下一次排版开始时会被清理，完成页把它当「所在目录」等于给用户一个
+        很快就打不开的链接。
+        """
+        try:
+            work = os.path.normcase(os.path.abspath(P.work_dir()))
+        except Exception:
+            work = ""
+        cands = []
+        if f:
+            ep = f.get("exported_path") or ""
+            if ep:
+                cands.append(os.path.dirname(os.path.abspath(ep)))
+        job = getattr(self, "current_job", None)
+        if job is not None:
+            ed = getattr(getattr(job, "spec", None), "export_dir", "") or ""
+            if ed:
+                cands.append(ed)
+        if self.use_custom_dir.get() and getattr(self, "out_dir", ""):
+            cands.append(self.out_dir)
+        for f2 in getattr(self, "files", []) or []:
+            ep = f2.get("exported_path") or ""
+            if ep:
+                cands.append(os.path.dirname(os.path.abspath(ep)))
+        for d in cands:
+            try:
+                if d and os.path.isdir(d) and os.path.normcase(os.path.abspath(d)) != work:
+                    return d
+            except Exception:
+                continue
+        for f2 in getattr(self, "files", []) or []:
+            p = f2.get("path") or ""
+            d = os.path.dirname(os.path.abspath(p)) if p else ""
+            try:
+                if d and os.path.isdir(d) and os.path.normcase(os.path.abspath(d)) != work:
+                    return d
+            except Exception:
+                continue
+        return ""
+
     def restart_all(self):
         """回到第一步并清空列表（完成页的唯一出路）。"""
+        try:
+            self._prog_close()
+        except Exception:
+            pass
         self.wiz.act("again")
         self.sel_idx = -1
         self.wiz.current = 0
@@ -7241,11 +7655,14 @@ class App:
                           px=self.px, grow=grow, height=height, width=width,
                           bg=(surface if surface is not None else PANEL))
 
-    def _combo(self, parent, values, width):
+    def _combo(self, parent, values, width, **kw):
         """自绘下拉：ttk 的 Combobox 在深色下是白底，且展开层还是系统白，
-        所以这里换成 gw_ui.GwCombo（外观与接口都照旧，调用点不用改）。"""
+        所以这里换成 gw_ui.GwCombo（外观与接口都照旧，调用点不用改）。
+
+        `**kw` 透传（2026-12-26）：任务中心状态筛选要 `stable_width=True`
+        钉死宽度，其余调用点不传、行为与旧版一致（几何基线不动）。"""
         return UI.GwCombo(parent, values, width_chars=width, pal=self._pal(),
-                          px=self.px, font=self.f_ui_s)
+                          px=self.px, font=self.f_ui_s, **kw)
 
     def _check(self, parent, text, var, surface=None):
         """自绘复选：16px 方框 + 勾，颜色走令牌（原生 Checkbutton 的指示器在深色主题下发灰）
@@ -7887,16 +8304,21 @@ class App:
         return removed
 
     def _open_out(self):
+        # 迭代24：导出过就以导出目录为准（与完成页「所在目录」同一口径），
+        # 不再打开会被清理的 temp/排版结果
         target = ""
-        if self.use_custom_dir.get() and self.out_dir and os.path.isdir(self.out_dir):
-            target = self.out_dir
-        else:
-            for f in self.files:
-                p = f.get("path") or ""
-                d = os.path.dirname(os.path.abspath(p)) if p else ""
-                if d and os.path.isdir(d):
-                    target = d
-                    break
+        if getattr(self, "wiz", None) is not None and self.wiz.exported:
+            target = self._done_dir_for()
+        if not target:
+            if self.use_custom_dir.get() and self.out_dir and os.path.isdir(self.out_dir):
+                target = self.out_dir
+            else:
+                for f in self.files:
+                    p = f.get("path") or ""
+                    d = os.path.dirname(os.path.abspath(p)) if p else ""
+                    if d and os.path.isdir(d):
+                        target = d
+                        break
         if target and os.path.isdir(target):
             os.startfile(target)
         else:
@@ -7923,7 +8345,7 @@ class App:
             m.add_command(label="重新校验", command=lambda: self._check_one(idx))
         elif f.get("checking"):
             # O18：正在校验时给一个明确的禁用项，比「菜单里干脆没这项」清楚
-            m.add_command(label="校验中…", state="disabled")
+            m.add_command(label="校验中", state="disabled")
         m.add_separator()
         if self.editors.get("word"):
             m.add_command(label="用 Word 打开源文件",
@@ -8848,6 +9270,7 @@ class App:
         self._refresh_status()
         self._paint_progress(0, len(todo))
         self._log("开始排版：%d 份。" % len(todo), "run")
+        self._prog_open(todo, len(todo))
         if self.current_job is None:
             # 建清单失败：不能让用户按了「开始排版」什么也没发生，走降级路径
             ov_all = {p: dict(v) for p, v in self.overrides.items() if v}
@@ -8919,6 +9342,7 @@ class App:
         self._refresh_status()
         self._paint_progress(0, len(todo))
         self._log("继续作业 %s：%d 项。" % (job.id, len(todo)), "run")
+        self._prog_open(todo, len(todo))
         cfg = self.collect_cfg()
         custom = (self.use_custom_dir.get() and self.out_dir) or ""
         threading.Thread(target=self._worker,
@@ -9070,6 +9494,158 @@ class App:
             self.q.put(("progress", done, len(todo)))
         self.q.put(("finish", done, len(todo)))
 
+    # ---------------------------------------------------------------- 进度弹窗（迭代24）
+    def _prog_open(self, todo=(), total=None):
+        """第二步点「开始排版」后的进度弹窗（非模态，可点「停止」）。
+
+        2026-12-26（迭代24，用户）：「节点2点开始排版，可以弹窗展示进度，优化体验，
+        不要给人一种系统卡住的感觉。注意进度条与主题样式保持一致」。
+        以前排版只在第一步左栏画一条 3px 细线，而用户此刻正停在第二步，
+        屏幕上没有任何反馈。这里给一块纯令牌配色的进度弹窗：当前文件名、
+        已完成 N/M、百分比、细进度条；颜色一律取 `_pal()`，随主题切换。
+        """
+        try:
+            self._prog_close()
+        except Exception:
+            pass
+        pal = self._pal()
+        p = self.px
+        try:
+            win = tk.Toplevel(self.root, bg=pal["bg"])
+            win.title("正在排版")
+            win.transient(self.root)
+            win.resizable(False, False)
+            body = tk.Frame(win, bg=pal["bg"])
+            body.pack(fill="both", expand=True, padx=p(22), pady=(p(18), 0))
+            tk.Label(body, text="正在排版", font=self.f_ui_b, fg=pal["text"],
+                     bg=pal["bg"], anchor="w").pack(fill="x")
+            name = tk.Label(body, text="准备中…", font=self.f_ui_s,
+                            fg=pal["text_muted"], bg=pal["bg"], anchor="w",
+                            justify="left", wraplength=p(352))
+            name.pack(fill="x", pady=(p(6), p(0)))
+            # 细进度条：轨 = hair（主题细线色），填充 = accent（主强调色）
+            bar = tk.Canvas(body, height=p(6), bg=pal["bg"],
+                            highlightthickness=0, bd=0)
+            bar.pack(fill="x", pady=(p(12), p(0)))
+            fill = bar.create_rectangle(0, 0, 0, p(6), fill=pal["accent"],
+                                        outline="")
+            row = tk.Frame(body, bg=pal["bg"])
+            row.pack(fill="x", pady=(p(8), p(0)))
+            cnt = tk.Label(row, text="0 / 0", font=self.f_ui_xs,
+                           fg=pal["text_muted"], bg=pal["bg"], anchor="w")
+            cnt.pack(side="left")
+            pct = tk.Label(row, text="0%", font=self.f_ui_xs,
+                           fg=pal["text_muted"], bg=pal["bg"], anchor="e")
+            pct.pack(side="right")
+            self._prog = {"win": win, "bar": bar, "fill": fill, "name": name,
+                          "cnt": cnt, "pct": pct, "rows": list(todo or ()),
+                          "total": int(total or len(todo or ())), "done": 0,
+                          "tween": MO.Tween(win), "stopping": False}
+            foot = tk.Frame(win, bg=pal["bg"])
+            foot.pack(fill="x", padx=p(22), pady=(p(14), p(14)))
+            btn = self._button(foot, "停止", self._prog_stop, level="secondary",
+                               size="s", surface=pal["bg"])
+            btn.pack(side="right")
+            win._prog_btn = btn
+            # 关掉窗口 ≠ 取消排版：只收窗，排版继续，完成后照常进第三步。
+            # 要中止请点「停止」（保持与原主按钮一致的语义）。
+            and_close = lambda: self._prog_close()
+            try:
+                win.protocol("WM_DELETE_WINDOW", and_close)
+            except Exception:
+                pass
+            win.update_idletasks()
+            try:
+                win._sheet = {"w": 400, "h": 0, "resizable": False,
+                              "remember": None, "exact": True, "minsize": None,
+                              "parent": None}
+                self._sheet_done(win, grab=False)
+            except Exception:
+                pass
+            self._prog_update(0, int(total or len(todo or ())))
+        except Exception:
+            self._prog = None
+
+    def _prog_update(self, done=None, total=None, name=None):
+        """刷新进度弹窗（done/total 为 None 表示按行状态重算）。"""
+        g = getattr(self, "_prog", None)
+        if not g:
+            return
+        try:
+            if not g["win"].winfo_exists():
+                self._prog = None
+                return
+        except Exception:
+            return
+        try:
+            if done is None:
+                done = sum(1 for i in g["rows"]
+                           if 0 <= i < len(self.files)
+                           and self.files[i].get("status") in
+                           ("已完成", "失败", "已取消", "源文件不在"))
+            tot = int(total if total is not None else g["total"])
+            if tot <= 0:
+                tot = int(g["total"] or 0)
+            g["done"], g["total"] = int(done), tot
+            if name is not None:
+                g["name"].configure(text=name)
+            g["cnt"].configure(text="%d / %d" % (int(done), tot))
+            frac = 0.0 if not tot else float(done) / tot
+            frac = max(0.0, min(1.0, frac))
+            g["pct"].configure(text="%d%%" % int(round(frac * 100)))
+            try:
+                w = max(1, g["bar"].winfo_width())
+                if w < 2:
+                    w = self.px(356)
+                target = int(w * frac)
+                cur = g["bar"].coords(g["fill"])
+                start = int(cur[2]) if cur else 0
+                h = self.px(6)
+
+                def step(pp):
+                    g["bar"].coords(g["fill"], 0, 0,
+                                    int(round(start + (target - start) * pp)), h)
+                g["tween"].run(self.dur("fast"), step)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _prog_stop(self):
+        """进度弹窗上的「停止」：等同再点一次主按钮（只置停止标记，由排版线程收口）。"""
+        try:
+            if getattr(self, "running", False):
+                self.stop_flag = True
+                self._log("正在结束当前任务…", "err")
+        except Exception:
+            pass
+        g = getattr(self, "_prog", None)
+        if g:
+            try:
+                b = getattr(g["win"], "_prog_btn", None)
+                if b is not None:
+                    self.btn_enable(b, False)
+                    self.btn_text(b, "正在停止…")
+                g["name"].configure(text="正在结束，等当前这一份收尾…")
+            except Exception:
+                pass
+
+    def _prog_close(self):
+        """关闭进度弹窗（排版结束/失败/取消、回到第一步、关主窗时都要调用）。"""
+        g = getattr(self, "_prog", None)
+        self._prog = None
+        if not g:
+            return
+        try:
+            g["tween"].cancel()
+        except Exception:
+            pass
+        try:
+            if g["win"].winfo_exists():
+                g["win"].destroy()
+        except Exception:
+            pass
+
     def _paint_progress(self, done, total):
         """进度条：100ms 追上目标宽度。排版很快时看着是连续长上去，不是一格一格跳"""
         try:
@@ -9101,6 +9677,11 @@ class App:
                     if i < len(self.files):
                         self.files[i].update(status=txt, color=color)
                         self._refresh_rows()
+                    if txt == "处理中":
+                        self._prog_update(name=("处理中：%s" % os.path.basename(
+                            self.files[i]["path"])) if i < len(self.files) else None)
+                    else:
+                        self._prog_update()
                 elif kind == "done":
                     i, txt, color, out, err = msg[1], msg[2], msg[3], msg[4], msg[5]
                     if i < len(self.files):
@@ -9108,6 +9689,10 @@ class App:
                         self.files[i].update(status=txt, color=color, out=out, err=err,
                                              exported_path="")
                         self._refresh_rows()
+                        nm = None
+                        if txt == "已完成" and out:
+                            nm = "已完成：%s" % os.path.basename(out)
+                        self._prog_update(name=nm)
                 elif kind == "check":
                     i, rep = msg[1], msg[2]
                     if i < len(self.files):
@@ -9124,8 +9709,10 @@ class App:
                     self._log(msg[1], msg[2])
                 elif kind == "progress":
                     self._paint_progress(msg[1], msg[2])
+                    self._prog_update(msg[1], msg[2])
                 else:
                     self.running = False
+                    self._prog_close()
                     self._log("完成 %d / %d 个文件。" % (msg[1], msg[2]), "ok")
                     # 状态机收口：排版结束才允许进第三步。失败不进——留在第二步改配置
                     if getattr(self, "wiz", None) is not None:
@@ -9157,6 +9744,10 @@ class App:
 
     def stop_polling(self):
         """窗口关掉前把定时器摘掉，免得退出时刷 invalid command name"""
+        try:
+            self._prog_close()
+        except Exception:
+            pass
         try:
             if getattr(self, "_poll_id", None):
                 self.root.after_cancel(self._poll_id)
@@ -9396,12 +9987,71 @@ class App:
             self._log_syncing = False
 
     def _load_settings(self):
-        if not os.path.exists(_settings_file()):
-            return
+        """读设置并贴到界面上。**这是整个程序里唯一做迁移/损坏恢复的地方。**
+
+        O20：原来这里是 `open()` + `json.load()` 套 `except Exception: return`，
+        文件一坏就直接返回——用户看到的是「所有设置都回默认了」，却没有任何提示，
+        也不知道原文件还在不在。现在改走 `gw_settings` 服务：
+
+        ① `RECOVERED`（文件截断/非 JSON）：原文件已被留存为
+           `settings.json.corrupt-<时间戳>`（**绝不删**），这里明确告诉用户
+           「恢复成默认了、原文件在哪、能手工捞回来」。日志再记一条同样的事实。
+        ② `TOO_NEW`（被更新版本写过）：照读已知键，但**本次运行不写回**——
+           否则降级回老版本改一次设置，新版本才有的键就被旧结构抹掉了。
+        ③ 读失败（权限/占用）：`SettingsError` 不再被静默吞掉，日志里留一条可查的。
+
+        为什么恢复放在这里而不是启动早期的 `_peek_settings()`：那时界面还没建，
+        没有任何地方能告诉用户「你的设置被重置了」。偷偷改名搬走是最坏的选择。
+
+        O20 第 5 条：这里**只在需要动文件时才重新读盘**，否则复用启动快照。
+        `write_back=None` 是默认行为（迁移后写回），`recover=True` 也是默认
+        （损坏要留存），所以这一读与「只看一眼」的那一读语义不同，不能共用缓存。
+        但两次读之间隔着的只有 `_build()`，实测无差异；**关键是这一次读的结果
+        会覆盖掉缓存**，此后整个 App 生命周期内只认这一份。
+        """
         try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                s = json.load(f)
+            s, info = S.load(_settings_file())
+        except Exception as exc:               # noqa: BLE001  读不动也要能启动
+            self._log("设置读不出来，本次按默认配置运行：%s" % exc, "err")
+            return
+
+        # O20 第 5 条：这次是「正经」的一读（会迁移、会恢复），结果就是最终快照。
+        # 用只读视图包一层，之后的任何代码再想就地改它都会当场 TypeError，
+        # 不会出现「改了快照、但磁盘和界面各是另一套」的三方不一致。
+        if isinstance(s, dict):
+            self._settings_snapshot = ReadOnlySettings(s)
+            s = self._settings_snapshot
+
+        status = info.get("status")
+        # 高版本文件：只读不写，把写回闸关掉（见下面 save_settings 的 _settings_writable）
+        self._settings_writable = (status != S.TOO_NEW)
+
+        # O20（v2）：记下文件里本程序不认识的键，`save_settings` 重建字典时带回去。
+        # 不清掉这两类键的理由见 save_settings 里那段注释——主要是为了
+        # 「降级用一次，新版配置全丢」这条路径。键清单在这里给，不在服务层猜。
+        try:
+            self._settings_unknown = S.split_unknown(s, save_settings_keys())
         except Exception:
+            self._settings_unknown = {}
+
+        if status == S.RECOVERED:
+            keep = os.path.basename(info.get("corrupt") or "") or "（留存失败）"
+            self._log("设置文件损坏，已恢复为默认值；原文件留存为 %s" % keep, "err")
+            self._settings_notice = ("设置文件损坏，已恢复为默认值。"
+                                     "原文件留存为 %s，需要的话可以手工找回。"
+                                     % keep if info.get("corrupt")
+                                     else "设置文件损坏，已恢复为默认值（原文件留存失败）。")
+        elif status == S.TOO_NEW:
+            self._log("设置由更新版本的程序写过（v%d>本程序 v%d），本次只读不写"
+                      % (info.get("version") or 0, S.SCHEMA), "dim")
+            self._settings_notice = ("这份设置是更新版本的程序写的，本次只读取、不修改它。"
+                                     "若要稳定使用，请升级到较新版本。")
+        elif status == S.MIGRATED:
+            # 迁移已成功（含备份），只是留个痕，不必打扰用户
+            self._log("设置已升级到 v%d（%s）"
+                      % (S.SCHEMA, "、".join(info.get("notes") or []) or "无说明"), "dim")
+
+        if not isinstance(s, dict) or not s:
             return
         try:
             if s.get("preset") in E.PRESETS:
@@ -9453,6 +10103,15 @@ class App:
                 _PF.enable(_pl)
             except Exception:
                 pass
+            # U05：任务历史保留策略。非法值回退默认并记一条 warn 日志（不抛、不阻断启动）。
+            try:
+                _th, _th_warn = S.check_task_history(s.get("task_history"))
+                self.task_history = _th
+                if _th_warn:
+                    self._log("任务历史保留策略设置不合法（%s），已回退默认值" % _th_warn,
+                              "warn")
+            except Exception:
+                self.task_history = {"mode": "count", "keep": 100, "days": 90}
             self.open_after.set(bool(s.get("open_after", False)))
             self.add_pagenum.set(bool(s.get("pagenum", True)))
             self.del_blank.set(bool(s.get("del_blank", True)))
@@ -9805,6 +10464,9 @@ class App:
             "name_rule": (self.name_rule.get() or NAMING.DEFAULT).strip(),
             # O19：慢操作日志开关。默认关；打开后只记 >1 秒的操作，单文件 512KB 封顶
             "perf_log": bool(self.perf_log.get()),
+            # U05：任务历史保留策略（清理弹窗的默认选项；不静默删）
+            "task_history": dict(getattr(self, "task_history", None)
+                                 or S.TASK_HISTORY_DEFAULT),
             "open_after": self.open_after.get(),
             "pagenum": self.add_pagenum.get(),
             "del_blank": self.del_blank.get(),
@@ -9842,12 +10504,77 @@ class App:
                                       for k, v in sizes.items())
         except Exception:
             pass
+        # O20：写盘统一走 gw_settings。三件事必须守住：
+        #
+        # ① **高版本文件不写回**。读到 `TOO_NEW` 说明这份设置被更新版本的程序写过，
+        #    用本程序的旧结构写回去，会把新版才有的键整段抹掉——用户降级用一次，
+        #    再升回去配置就全丢了。此时宁可不保存，也要在界面上说清楚。
+        #
+        # ② **失败必须让用户知道**。原来是 `except Exception: pass`：磁盘满、数据目录
+        #    被设成只读、被杀软锁文件，用户改了半天设置，关掉再开全回去了，
+        #    全程没有任何提示——这才是最难查的那种「软件有 bug」。
+        #    现在记日志 + toast，同一次运行里只提示一次，不刷屏。
+        #
+        # ③ **写入仍是原子的**（同目录临时文件 → fsync → os.replace），断电不会留半截 JSON。
+        #    这一条在 `gw_settings.save` 里，此处不重复实现。
+        if not getattr(self, "_settings_writable", True):
+            # 高版本文件：每次 save 都被调用（很多交互都会触发），不能每次都弹一遍
+            if not getattr(self, "_settings_save_failed", False):
+                self._settings_save_failed = True
+                try:
+                    self.toast.show("设置文件被更新版本的程序写过，本次运行不会覆盖它；"
+                                    "升级后再改设置。", "warn", ms=9000)
+                except Exception:
+                    pass
+                try:
+                    from wengao.infra import gw_log as L
+                    L.log("settings.save_skipped", module="settings", level="warn",
+                          reason="too_new")
+                except Exception:
+                    pass
+            return
+        s["schema_version"] = S.SCHEMA
+        # O20（v2）：把文件里**本程序不认识**的键原样带回去。
+        #
+        # 为什么需要这一段：`save_settings` 是从界面状态**重建**一份新字典，
+        # 只包含它自己知道的那几十个键（见上面那个 `s = {...}` 字面量）。
+        # 重建式写入会抹掉两类键：
+        # ① 用户手工加的自定义键；
+        # ② **更新版本才有的键**——上一版遇到 `schema_version` 更高时会整个
+        #    不写盘（`_settings_writable=False`），但那要求「本次运行确实读到过
+        #    原文件且判出过高版本」。一旦中间被降级过一次、或用户手工删了版本号，
+        #    文件就变成「看起来同版本」，重建式写入会把新版的键全抹掉。
+        #    这正是「降级改一次设置，新版配置全丢」还想再咬一口的地方。
+        #
+        # 实现只做**并集**：新块优先，未知键兜底。已知键一个都不受影响；
+        # `schema_version` 也不会被兜底覆盖，因为上面已经显式写过、它算已知键。
         try:
-            os.makedirs(_settings_dir(), exist_ok=True)
-            with open(_settings_file(), "w", encoding="utf-8") as f:
-                json.dump(s, f, ensure_ascii=False, indent=2)
+            _unknown = getattr(self, "_settings_unknown", None) or {}
+            for _k, _v in _unknown.items():
+                s.setdefault(_k, _v)
         except Exception:
             pass
+        try:
+            S.save(_settings_file(), s)
+            self._settings_save_failed = False
+        except Exception as exc:               # noqa: BLE001  SettingsError 及意外都要报
+            if not getattr(self, "_settings_save_failed", False):
+                self._settings_save_failed = True
+                hint = getattr(exc, "hint", "") or "改动可能没有被保存，请检查数据目录是否可写、磁盘是否已满。"
+                try:
+                    self.toast.show("设置保存失败：%s" % hint, "err", ms=9000)
+                except Exception:
+                    pass
+                try:
+                    self._log("设置保存失败：%s" % exc, "err")
+                except Exception:
+                    pass
+                try:
+                    from wengao.infra import gw_log as L
+                    L.log("settings.save_failed", module="settings", level="err",
+                          err="%s" % exc)
+                except Exception:
+                    pass
 
 
 # 枚举型规则：内部值 → 界面中文。规则表里显示中文，点开给固定几项选，
@@ -10014,11 +10741,11 @@ class RulesDialog(tk.Toplevel):
 
         # 六个按钮压成三条出口：订正走行内「改」，其余收进「更多」
         self._more_menu = self.app._menu(self)
-        self._more_menu.add_command(label="导入规则…", command=self._import)
-        self._more_menu.add_command(label="导出规则…", command=self._export)
+        self._more_menu.add_command(label="导入规则", command=self._import)
+        self._more_menu.add_command(label="导出规则", command=self._export)
         self._more_menu.add_command(label="重新载入", command=self._reload)
         self._more_menu.add_separator()
-        self._more_menu.add_command(label="打开配置文件…", command=self._open_file)
+        self._more_menu.add_command(label="打开配置文件", command=self._open_file)
         self.app._sheet_foot(self, shell, ok_text="完成", on_ok=self.destroy,
                              cancel_text=None,
                              danger_text="恢复出厂", danger_cmd=self._reset,
@@ -10198,7 +10925,8 @@ class RulesDialog(tk.Toplevel):
             cur, std = self._get(data, path), self._get(base, path)
         except Exception:
             return
-        dlg = self.app._sheet("改 · " + label, w=400)
+        dlg = self.app._sheet("改 · " + label, w=400, parent=self)
+        self.app._child_guard(self, dlg)
         box = tk.Frame(dlg, bg=PAPER)
         box.pack(fill="both", expand=True, padx=p(22), pady=(p(24), 0))
         var = tk.StringVar(value=self._fmt(cur, kind))
@@ -10309,7 +11037,7 @@ class RulesDialog(tk.Toplevel):
             "直接改配置文件",
             "改错会让排版出错。改之前会自动备份一份 rules.json.bak。",
             ok_text="继续",
-            on_ok=self._edit_config_file)
+            on_ok=self._edit_config_file, parent=self)
 
     def _edit_config_file(self):
         try:
@@ -10378,7 +11106,7 @@ class RulesDialog(tk.Toplevel):
             "恢复出厂",
             "自定义数值会全部丢掉，回到国标默认。",
             ok_text="恢复", danger=True, on_ok=go,
-            note="规则文件会重建；已改过的数值不可撤销。")
+            note="规则文件会重建；已改过的数值不可撤销。", parent=self)
 
     def _after_change(self, msg):
         try:
@@ -11087,7 +11815,7 @@ class CheckDialog(tk.Toplevel):
         self._more.add_command(label="打开这份文件", command=self._open)
         if self._n_fixable:
             self._more.add_separator()
-            self._more.add_command(label="按建议修改全部可修项…",
+            self._more.add_command(label="按建议修改全部可修项",
                                    command=lambda: self._apply_fix([]))
         foot = self.app._sheet_foot(self, shell, ok_text="重新校验", on_ok=self._recheck,
                                    cancel_text="关闭",
@@ -11712,9 +12440,12 @@ def run_cli(argv):
     cfg = dict(E.PRESETS[preset])
     cfg["header"] = {"enabled": False}
     if header_name is not None:
+        # O20：CLI 这条路只「读一眼版头」，同样不许触发迁移、不许把损坏文件改名搬走
+        # ——命令行排版不该有副作用。读不出来就退回内置种子版头。
         try:
-            with open(_settings_file(), "r", encoding="utf-8") as f:
-                hdrs = json.load(f).get("headers") or []
+            _conf, _info = S.load(_settings_file(), allow_migrate=False,
+                                  write_back=False, recover=False)
+            hdrs = (_conf or {}).get("headers") or []
         except Exception:
             hdrs = []
         if not hdrs:

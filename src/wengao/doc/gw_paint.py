@@ -305,8 +305,23 @@ def read_blocks(docx_path):
     """读成可排的块序列（段落 / 表格），按文档顺序"""
     try:
         doc = docx.Document(docx_path)
-    except Exception as exc:
-        raise PaintError("DAMAGED", "文件打不开：%s" % exc)
+    except Exception as exc:                    # noqa: BLE001
+        # N04：**不要把 `exc` 拼进用户可见文案**。python-docx 的异常长这样：
+        #   Package not found at 'C:\Users\<用户名>\AppData\...\x.docx'
+        #   'lxml.etree._Element' object has no attribute 'overrides'
+        # 前一种把本机绝对路径（含用户名）摆到界面上，后一种纯英文栈信息，
+        # 用户既看不懂也做不了任何事。原始异常用 `raise ... from exc` 挂到
+        # `__cause__` 上传给上层，由 UI 层写进日志（见 `gw_preview._log_cause`）——
+        # 本模块是**底层纯模块**，按分层约定只允许依赖 `gw_measure`，
+        # 不能为了记日志去 import `infra/gw_log`（`test_layers.py` 会拦）。
+        #
+        # 注意：`gw_preview._guard()` 已在 paint 分支前挡掉「一眼坏」的文件，
+        # 这里是**纵深防御**——预检放行但 python-docx 仍打不开的情况（预检只看
+        # zip 目录结构，不解析 XML）依然存在，不能只靠上游那一道闸。
+        raise PaintError(
+            "DAMAGED",
+            "文档打不开，可能已损坏或不是有效的 .docx。"
+            "（如从聊天工具或网盘下载，请重新下载一份再试）") from exc
     geo = geometry(doc)
     grid_mm = _grid_mm(doc, geo)
     default_size = FALLBACK_PT

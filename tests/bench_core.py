@@ -593,8 +593,37 @@ def compare_to_baseline(cur, base, budget):
     mem_base = (base.get("machine") or {}).get("可用内存MB")
     mem_floor = budget.get("mem_floor_mb", 2048)
     mem_tight = isinstance(mem_free, (int, float)) and mem_free < mem_floor
-    # 只对大稿项生效：小稿几十毫秒，内存压力影响不到它
-    BIG_KEYS = ("check_200p", "format_200p", "preview_first_page", "export_pdf")
+    # 2026-12-25 改：原来这里只降级大稿项，注释理由是「小稿几十毫秒，
+    # 内存压力影响不到它」。这个前提**已经过期**：
+    #   · 基线里的 format_small 是 0.577s，早就不是「几十毫秒」；
+    #   · 实测可用内存 1574MB（基线时 4051MB）时，同一个 21 段小稿
+    #     跑出 0.70 / 0.77 / 1.02s，而 12-24 内存宽裕时是 0.274s——
+    #     差 3 倍，且每次采样之间波动极大（0.718 / 0.808 / 0.983）。
+    #   排版小稿要建 Python-docx 的 Document 树再落盘，换页压力确实会影响它，
+    #   「小稿不受内存影响」是我的想当然。
+    # 所以降级范围扩大到**所有排版/校验类用例**，只把纯进程启动项留在外面
+    # （冷启动另起进程量，与内存压力关系小，且它本来就单采一次）。
+    MEM_SENSITIVE_KEYS = (
+        "check_small", "format_small",
+        "check_200p", "format_200p", "preview_first_page", "export_pdf",
+    )
+
+    def _downgrade(state, detail, key):
+        """内存吃紧 + 受影响项 → 降级为「只记录」。
+
+        2026-12-25 修：这段原来是**两处内联**（只写在大耗时分支的正向判定
+        之后），而小耗时分支（`was < floor`，小稿 check_small 基线 51ms
+        就走这条）在判完就 `continue` 了——于是 `MEM_SENSITIVE_KEYS` 里
+        写着的 "check_small" 是一句**空承诺**：名单上有它，逻辑永远走不到。
+        实测：基线 check_small 0.051s、本轮 0.300s、内存 800MB → 照样 block。
+        判据本身没错（台机器不具备公平测量的条件），所以收成一个出口，
+        两条分支都过它。
+        """
+        if state in ("block", "warn") and mem_tight and key in MEM_SENSITIVE_KEYS:
+            detail += "（可用内存仅 %.0fMB < %dMB，本轮只记录不判红）" % (
+                mem_free, mem_floor)
+            return "ok", detail
+        return state, detail
 
     for key, row in cur.items():
         if key.startswith("_"):
@@ -623,11 +652,13 @@ def compare_to_baseline(cur, base, budget):
             detail = "%.3fs → %.3fs（%+.3fs，×%.2f，%s%s）" % (
                 was, now, diff, now / was, basis, calib_note)
             if diff >= block_abs:
-                out.append((key, name, "block", detail))
+                state = "block"
             elif diff >= warn_abs:
-                out.append((key, name, "warn", detail))
+                state = "warn"
             else:
-                out.append((key, name, "ok", detail))
+                state = "ok"
+            state, detail = _downgrade(state, detail, key)
+            out.append((key, name, state, detail))
             continue
 
         ratio = now / was
@@ -640,12 +671,7 @@ def compare_to_baseline(cur, base, budget):
             state = "warn"
         else:
             state = "ok"
-        # 内存吃紧 + 大稿项：降级为「只记录」。判据本身没错，是这台机器
-        # 此刻不具备公平测量的条件；硬判会天天误报，报几次人就去关闸门了。
-        if state in ("block", "warn") and mem_tight and key in BIG_KEYS:
-            detail += "（可用内存仅 %.0fMB < %dMB，本轮只记录不判红）" % (
-                mem_free, mem_floor)
-            state = "ok"
+        state, detail = _downgrade(state, detail, key)
         out.append((key, name, state, detail))
     return out
 
@@ -885,9 +911,33 @@ def main(argv=None):
 
     # ---- 与基线比：建基线时比旧基线，日常比当前基线
     base = old_base if args.force_baseline else (budget.get("baseline") or {})
-    same_env = old_same_env if args.force_baseline else \
-        ((base.get("machine") or {}).get("平台") == machine["平台"] and
-         (base.get("machine") or {}).get("字体环境") == machine["字体环境"])
+
+    def _env_same(bb):
+        """环境可比性：平台 + 字体 + **Python 版本**都要一致。
+
+        2026-12-25 补 Python 版本这一项（原来只比平台与字体）。起因：
+        现有基线的 `machine.Python` 是 **3.13.7**，而回归脚本显式用
+        `py312\\python.exe` 跑，实际是 **3.12.8**。3.13 的启动与
+        docx 解析明显比 3.12 慢（本机实测负载探针 0.34s vs 0.076s），
+        拿 3.13 建的基线去判 3.12 的读数，等于用两把刻度不同的尺子量同一根棍子。
+        表现就是 `format_small` 基线 0.577s（3.13 测的），而 3.12 的
+        完整基准只要 0.274s——同一台机器差 2 倍以上。
+        这种不一致必须**明确判为环境不一致、只记录不判红**，否则它会
+        一直伪装成"性能回退"，而人每次都得重新查一遍为什么。
+        """
+        bm = (bb or {}).get("machine") or {}
+        if bm.get("平台") != machine["平台"]:
+            return False, "平台不同"
+        if bm.get("字体环境") != machine["字体环境"]:
+            return False, "字体环境不同"
+        bp, mp = bm.get("Python"), machine["Python"]
+        if bp and mp and bp != mp:
+            return False, "Python 版本不同（基线 %s / 本轮 %s）" % (bp, mp)
+        return True, ""
+
+    same_env, env_why = _env_same(base if not args.force_baseline else old_base)
+    if args.force_baseline:
+        same_env, env_why = _env_same(old_base)
     # 内存吃紧的判断要用「本轮测量期间的最低可用内存」，所以上面按项记了
     # free_mem_mb，这里取最小值塞给 compare。_free_mem_mb 这个键不会被当项比。
     _mems = [v.get("free_mem_mb") for v in result.values()
@@ -901,7 +951,11 @@ def main(argv=None):
     else:
         print("\n与基线比：%s%s" % (
             "上一版" if args.force_baseline else "",
-            "同机同字体环境" if same_env else "⚠ 环境与基线不一致，只记录不判红"))
+            "同机同字体环境" if same_env else
+            "⚠ 环境与基线不一致，只记录不判红" + ("（%s）" % env_why if env_why else "")))
+        if not same_env and env_why:
+            print("  重建基线：py -3.12 tests/bench_core.py --force-baseline"
+                  "（要在与回归相同的解释器下建）")
         if base_calib:
             # 措辞交给 describe_calib，理由见它的 docstring：以前这句会和
             # compare 的真实行为说反话，比不印更糟。

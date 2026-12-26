@@ -225,6 +225,67 @@ def test_harden_bat():
     # 文件内容仍可正常读取（加固不应破坏可执行性）
     ok("加固后文件仍存在", os.path.isfile(bat))
 
+    # ── N02 ①：提权场景**绝不授当前用户** ─────────────────────────────
+    # 这是整项整改的关键。UAC 拆分令牌下"中完整性进程"和"提权进程"共享同一个
+    # 用户 SID，把 `*<当前用户SID>:F` 授回去 = 同用户的普通进程照样能改写这个
+    # bat，而它随后由 elevated cmd 执行 —— 等于什么都没堵。
+    # 所以提权时必须只剩 SYSTEM + Administrators。
+    el = os.path.join(TMP, "harden_elev")
+    os.makedirs(el)
+    bat_el = os.path.join(el, "apply_update_elev.bat")
+    # 必须先建出文件：icacls 对不存在的路径返回退出码 2（"处理 1 个文件时失败"），
+    # 加固会直接失败，后面所有断言都变成在测"没文件"这个无关结论。
+    with open(bat_el, "w", encoding="ascii") as f:
+        f.write("@echo off\r\n")
+    logs_el = []
+    ok_el = A._harden_apply_bat(A.Path(bat_el),
+                                log=logs_el.append, elevated=True)
+    entries_el = A._acl_entries(bat_el)
+    names_el = {n for n, _p in entries_el}
+    me = (A._self_name() or "").lower()
+    my_sid = (A._current_user_sid() or "").lower()
+    ok("提权加固返回 True", ok_el, str(logs_el))
+    ok("提权加固后只剩 2 个主体（SYSTEM + Administrators）",
+       len(entries_el) == 2, str(entries_el))
+    ok("提权加固后**不含当前用户名**（关键：拆分子令牌共享同一 SID）",
+       not (me and any(n == me for n in names_el)), str(names_el))
+    ok("提权加固后**不含当前用户 SID**",
+       not (my_sid and any(my_sid in n for n in names_el)), str(names_el))
+    ok("提权加固后无 Everyone/Users/INTERACTIVE", not any(
+        ("everyone" in n) or n.endswith("\\users") or ("interactive" in n)
+        for n in names_el), str(names_el))
+    ok("提权回读校验通过", A._verify_hardened_acl(bat_el, elevated=True)[0])
+
+    # 非提权必须保留本用户，否则连自己都改不了
+    pl_dir = os.path.join(TMP, "harden_plain")
+    os.makedirs(pl_dir)
+    bat_pl = os.path.join(pl_dir, "apply_update_plain.bat")
+    with open(bat_pl, "w", encoding="ascii") as f:
+        f.write("@echo off\r\n")
+    A._harden_apply_bat(A.Path(bat_pl), elevated=False)
+    names_pl = {n for n, _p in A._acl_entries(bat_pl)}
+    ok("非提权加固后仍保留当前用户（否则自己也改不了）",
+       bool(me) and any(n == me for n in names_pl), str(names_pl))
+
+    # ── N02 ③：回读校验必须 fail-closed ──────────────────────────────
+    # 读不到 DACL 时不能"没意见"，必须判不通过。
+    ok("读不到 DACL → 回读校验不通过（fail-closed）",
+       A._verify_hardened_acl(Path(os.path.join(TMP, "not-exist-xyz.bat")),
+                              elevated=True)[0] is False)
+
+    # 继承没断干净必须判不通过
+    inh = os.path.join(TMP, "inherit")
+    os.makedirs(inh)
+    bat_inh = os.path.join(inh, "apply_update_inh.bat")
+    with open(bat_inh, "w", encoding="ascii") as f:
+        f.write("@echo off\r\n")
+    _icacls(inh, "/grant", "*S-1-1-0:(OI)(CI)M")
+    # 不调 /inheritance:r，让继承项留在 bat 上
+    _icacls(bat_inh, "/grant", "*S-1-5-18:F")
+    ver_inh = A._verify_hardened_acl(A.Path(bat_inh), elevated=False)
+    ok("存在继承来的 ACE → 回读校验不通过",
+       ver_inh[0] is False and "继承" in ver_inh[1], str(ver_inh))
+
 
 # ---------------------------------------------------------------- 环境前提
 def test_env_facts():
@@ -437,7 +498,12 @@ def test_install_chain():
         else:
             ok("捕获到 Popen 调用", False, "没拦到启动替换脚本的调用")
 
-        # -- 加固失败 + 有低权限写入者：必须拒绝
+        # -- 加固失败 + 提权：一律拒绝（N02 fail-closed，与"有没有低权限写入者"无关）
+        #
+        # 旧语义是「加固失败后再实测有没有低权限写入者，有才拒绝」，那是个
+        # fail-open 的退路：判不了就当没事。N02 改成提权场景一律拒绝。
+        # 这里特意把工作目录 ACL 放开成 Everyone 可写，模拟最坏情况；
+        # 但即便 ACL 干净，提权场景也必须拒绝——所以下面还有一个干净目录的对照。
         app2 = Path(TMP) / "app_bad"
         work2 = Path(TMP) / "work_bad"
         app2.mkdir()
@@ -445,17 +511,26 @@ def test_install_chain():
         _icacls(work2, "/grant", "*S-1-1-0:(OI)(CI)M")
         u2, st2 = _mk_installable(app2, work2)
         real_harden = A._harden_apply_bat
-        A._harden_apply_bat = lambda bat, log=None: False
+        A._harden_apply_bat = lambda bat, log=None, elevated=False: False
         try:
             raised2, _ = _run_install(u2, st2)
         finally:
             A._harden_apply_bat = real_harden
         ok("加固失败且存在低权限写入者 → 拒绝",
            isinstance(raised2, A.UpdateError), type(raised2).__name__)
-        ok("拒绝文案说明是低权限写入者",
-           raised2 is not None and "低权限写入者" in str(raised2))
+        # 文案改了：旧版说"低权限写入者"，新版说"无法确认替换脚本已加固"。
+        # 后者更准确——拒绝的理由是"判据不足"，不是"检测到了谁"。
+        ok("拒绝文案说明是「无法确认加固」（fail-closed）",
+           raised2 is not None and "无法确认替换脚本已加固" in str(raised2),
+           str(raised2)[:140] if raised2 else "未抛出")
+        ok("拒绝文案给出可执行的处置建议",
+           raised2 is not None and "ACL 收窄到" in str(raised2),
+           str(raised2)[:140] if raised2 else "未抛出")
+        ok("加固失败时脚本仍被写出（内容写入与加固成败解耦）",
+           raised2 is not None and any(work2.glob("apply_update_*.bat")),
+           str(list(work2.glob("apply_update_*.bat"))))
 
-        # -- 加固失败 + 无低权限写入者：必须放行（本次 bug 的另一半）
+        # -- 加固失败 + 提权 + 目录 ACL 干净：仍然拒绝（不能靠"看起来没事"放行）
         sealed = Path(TMP) / "sealed"
         sealed.mkdir()
         work3 = sealed / "work"
@@ -464,19 +539,38 @@ def test_install_chain():
         for d in (work3, sealed):
             _icacls(d, "/inheritance:r", "/grant:r",
                     "*S-1-5-18:F", "*S-1-5-32-544:F", "*%s:F" % sid)
-        if A._has_untrusted_writer([work3, work3.parent]):
-            print("  skip 造不出「父目录也不可写」的场景")
-        else:
-            app3 = Path(TMP) / "app_fine"
-            app3.mkdir()
-            u3, st3 = _mk_installable(app3, work3)
-            A._harden_apply_bat = lambda bat, log=None: False
-            try:
-                raised3, _ = _run_install(u3, st3)
-            finally:
-                A._harden_apply_bat = real_harden
-            ok("加固失败但无低权限写入者 → 放行（不再锁死）",
-               raised3 is None, str(raised3)[:140] if raised3 else "")
+        app3 = Path(TMP) / "app_fine"
+        app3.mkdir()
+        u3, st3 = _mk_installable(app3, work3)
+        A._harden_apply_bat = lambda bat, log=None, elevated=False: False
+        try:
+            raised3, _ = _run_install(u3, st3)
+        finally:
+            A._harden_apply_bat = real_harden
+        ok("加固失败 + 提权 + 目录 ACL 干净 → 仍拒绝（fail-closed，不退化为 fail-open）",
+           isinstance(raised3, A.UpdateError), str(raised3)[:140] if raised3 else "未抛出")
+
+        # -- 加固失败 + **非提权**：必须放行
+        # 非提权没有权限边界（谁都只能是自己），加固失败不构成风险。这一条是
+        # 防止 fail-closed 矫枉过正：若这里被拒绝，普通用户的更新功能就废了。
+        app4 = Path(TMP) / "app_plain"
+        work4 = Path(TMP) / "work_plain"
+        app4.mkdir()
+        work4.mkdir()
+        u4, st4 = _mk_installable(app4, work4)
+        real_elev = A._is_process_elevated
+        A._is_process_elevated = lambda: False
+        A._harden_apply_bat = lambda bat, log=None, elevated=False: False
+        try:
+            raised4, kw4 = _run_install(u4, st4)
+        finally:
+            A._harden_apply_bat = real_harden
+            A._is_process_elevated = real_elev
+        ok("加固失败 + 非提权 → 放行（否则普通用户无法更新）",
+           raised4 is None, str(raised4)[:140] if raised4 else "")
+        ok("非提权放行时确实启动了替换脚本", bool(kw4), "没拦到 Popen")
+        ok("非提权放行后 _bat_hardened 保持 False（如实反映未加固）",
+           u4._bat_hardened is False)
 
         # -- SID 取不到时的兜底（本轮新增）
         real_sid = A._current_user_sid

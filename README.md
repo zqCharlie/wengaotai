@@ -1,4 +1,4 @@
-# 文稿台（WengaoTai）v4.1.10
+# 文稿台（WengaoTai）v4.1.11
 
 Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成标准公文格式（版头、正文、版记、页码到位，原文件不动），支持 docx / doc / rtf / wps 输入，可直接导出 PDF（依赖本机 Word 或 WPS）。
 
@@ -7,7 +7,7 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 
 ## 下载与安装
 
-- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.10>（下载 `WengaoTai-4.1.10-win64.zip`），解压后运行 `文稿台.exe`。
+- 安装包（绿色版，单 exe）：<https://gitee.com/zqcharlie9/wengaotai/releases/tag/v4.1.11>（下载 `WengaoTai-4.1.11-win64.zip`），解压后运行 `文稿台.exe`。
 - 用户手册：程序内按 `F1` 或 **帮助 → 用户手册** 打开（内置阅读，离线可用，支持目录跳转、滚动同步与连续滚动阅读；不提供外部在线阅读入口）。「启动时显示用户手册」默认不勾选：全新安装首次打开时会自动展示一次用户手册，但不会勾选该开关；之后启动仅在勾选时自动弹出，可在 **设置 → 主题** 页末勾选，与手册页脚共用同一开关。
 - 数据默认保存在 `文稿台.exe` 同级的 `data/` 目录，升级时会自动保留设置、作业记录等便携数据。
 - 排版中间稿（`原名_排版.docx` / `.pdf`）存 `data/temp/排版结果/`，批次清单存 `data/jobs/.文稿台-批次.jsonl`，**不写入源文件所在目录**；「导出」保存框默认回到源文件所在目录（结果旁的 PDF 一并复制）。
@@ -26,6 +26,13 @@ Windows 上的公文排版工具：按 **GB/T 9704-2012** 把 Word 稿件排成�
 - 启动约 3 秒后自动检查一次（**每次启动都强制联网核对一次**，不受上次检查 24 小时节流影响；此后自动检查按 24 小时间隔），也随时可从菜单 **帮助 → 检查更新** 手动检查。
 - 检查更新弹窗只展示版本对比、按条换行的更新日志与更新包大小，不展示来源地址与顶部小标签。
 - 清单 `latest.json` 使用 Ed25519 签名（`key_id = d45138d83305519a`，公钥硬编码在客户端 `src/wengao/infra/gw_update_config.py` 的 `TRUSTED_KEYS` 中），客户端先验签再下载；下载后再校验 SHA-256 与大小。
+- 更新说明可选**分组**（`notes_sections`）：`{"fix": [...], "new": [...], "security": [...]}` 三组固定键，
+  每组是字符串数组，客户端按 修复 → 新增 → 安全 分组渲染，空组不显示。
+  旧清单没有该字段时照旧按 `notes` 扁平展示；发布时 `make_release.py --notes-file <JSON>` 会自动把
+  分组摊平成 `notes` 作为旧客户端兜底（`--notes` 与 `--notes-file` 互斥）。`notes_sections` 在签名前写入，
+  签名覆盖该字段。
+- 下载界面显示两行进度：`45% · 14.2 MB / 32.0 MB` 与 `速度 2.1 MB/s · 剩余约 8 秒`；
+  无总大小时只显示 `已下载 …`，速度未知时显示「正在计算下载速度」，网络停滞显示「速度 0 KB/s · 正在等待网络响应」。
 - 安装包先解压到暂存目录，确认 `文稿台.exe` 存在后由批处理脚本在程序退出后替换并重启；替换前自动备份，失败会回滚并写入 `update_result.txt`。
 - 替换脚本以**隐藏方式**启动：仅使用 `CREATE_NO_WINDOW` + `STARTUPINFO(SW_HIDE)`，且不把 `DETACHED_PROCESS` 混用（两者同用会让 `robocopy` / `ping` 弹出命令行窗口）；同时剥离 PyInstaller 注入的 `_PYI_*` / `PYINSTALLER_*` 变量，避免新版 EXE 复用旧临时解包目录而弹出 `Error`。
 - 两个源按顺序回退：Gitee 不可用或清单无效时自动尝试 GitHub。
@@ -51,11 +58,11 @@ python src\main.py --ui-geometry       # 界面几何自检
 **在仓库根目录执行**：
 
 ```powershell
-python -m PyInstaller --noconfirm --clean build\文稿台.spec --distpath ..\dist_v4.1.10 --workpath ..\build_v4.1.10
+python -m PyInstaller --noconfirm --clean build\文稿台.spec --distpath ..\dist_v4.1.11 --workpath ..\build_v4.1.11
 ```
 
-产物在**仓库上一级目录**：`..\dist_v4.1.10\文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
-`release/autoupdate.json` 的 `paths.dist`（`../../dist_v4.1.10/文稿台.exe`，相对 `release/` 解析）
+产物在**仓库上一级目录**：`..\dist_v4.1.11\文稿台.exe`（单文件，内置手册、规则、图标与更新模块）。
+`release/autoupdate.json` 的 `paths.dist`（`../../dist_v4.1.11/文稿台.exe`，相对 `release/` 解析）
 指的就是同一个文件，`publish_release.py` 默认从这里取产物；发布前先确认它存在。
 目录名带版本号，出下一版时这两处与 `paths.dist` 要一起改（`check_versions.py` 会校验 `paths.dist`）。
 
@@ -96,16 +103,17 @@ python release\tools\publish_release.py --version 4.2.0 --config release\autoupd
 | 路径 | 内容 |
 | --- | --- |
 | `src/main.py` | **主窗**与界面入口（向导、设置、预览、状态机），业务逻辑也在这里 |
-| `src/wengao/infra/` | 基础设施层（配置/路径/日志/迁移/动效/令牌/更新器），11 个模块 |
-| `src/wengao/doc/` | 文档层（解析/规则/排版/分页/测量/绘制/PDF/docx 写出），12 个模块 |
-| `src/wengao/check/` | 校验层（公文检查/诊断/几何自检），3 个模块 |
-| `src/wengao/ui/` | 界面层（自绘控件/向导/预览/步骤条/手册/作业模型），6 个模块；作业模型 `gw_job` 尚未接入主流程 |
+| `src/wengao/infra/` | 基础设施层（配置/路径/日志/迁移/动效/令牌/更新器/设置/命名/性能/原子写），15 个模块 |
+| `src/wengao/doc/` | 文档层（解析/规则/排版/分页/测量/绘制/PDF/docx 写出/格式转换），13 个模块 |
+| `src/wengao/check/` | 校验层（公文检查/诊断/几何自检/修复），4 个模块 |
+| `src/wengao/app/` | 作业编排层（作业状态机 `gw_job` / 任务记录 `gw_task` / 批处理 `gw_taskrun`），3 个模块；不依赖 Tk |
+| `src/wengao/ui/` | 界面层（自绘控件/向导/预览/步骤条/手册/任务中心/图标），7 个模块 |
 | `assets/` | 图标母版 `app-icon-1024.png`（改图从这里改，再导出 ico 与 png） |
 | `update/` | 更新源清单 `latest.json`（最新版本的签名清单） |
 | `manual/` | 离线用户手册（`index.html`） |
 | `rules/` | 排版判据与 GB/T 9704-2012 参数 |
 | `samples/` | 可复现示例稿件 |
-| `tests/` | 排版与界面回归脚本（35 个 `test_*.py`）、几何基线 `baseline/`、样稿 `样稿/` |
+| `tests/` | 排版与界面回归脚本（74 个 `test_*.py`）、几何基线 `baseline/`、样稿 `样稿/` |
 | `tools/` | 自检与演示脚本 |
 | `build/` | PyInstaller 配置（`文稿台.spec`、`version_info.txt`、`app.manifest`） |
 | `release/` | 版本号升级、打包签名与发布工具（`autoupdate.json`、`tools/`） |
@@ -116,8 +124,11 @@ python release\tools\publish_release.py --version 4.2.0 --config release\autoupd
 | `包内源码包说明.md` | 源码包随附的快速说明（怎么跑、怎么打包、本版改了什么） |
 | `第三方许可/` | 第三方组件授权说明 |
 
-依赖方向固定为 `infra ← doc ← check ← ui`（下层不 import 上层），由
-`tests/test_layers.py` 三重守卫（层表 / 允许矩阵 / 跨层反向扫描）拦截违规。
+依赖方向固定为 `infra ← doc ← check ← app ← ui`（下层不 import 上层），由
+`tests/test_layers.py` 三重守卫（层表 / 允许矩阵 / 跨层反向扫描）拦截违规；
+层表与磁盘双向核对（多列、漏列都会红，共 42 个模块）。
+`build/文稿台.spec` 的 `WENGAO_MODULES` 同样与磁盘一一对应，由
+`tests/test_repo_shape.py` 第八节守着（缺 / 多 / 条数三项）。
 
 ## 版本说明
 

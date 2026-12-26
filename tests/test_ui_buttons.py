@@ -153,12 +153,29 @@ def main():
 
     # 6 键盘可达：Tab 焦点 + 回车触发
     eq("可拿焦点", bool(b2.cget("takefocus")), True)
-    root.focus_force()
+    # ── 2026-12-25 回归假红：「回车触发：3」（应为 2）──
+    # 症状：单跑三次全绿（都是 2），跑回归红（3）。
+    # 原因有两层：
+    #   ① 原来 `root.focus_force()` 把焦点抢给 **root**，而 b2 挂在独立的
+    #      Toplevel `win` 上——焦点本就不在 b2，`<Return>` 到底送到谁全看
+    #      当时哪个窗口是活动窗口。回归跑到第 60 步时屏幕上还留着一个主窗，
+    #      焦点在两者间摇摆，`<Return>` 于是被派发了两次（一次给 b2 的自定义
+    #      绑定、一次给 Tk 的 TButton class 默认 invoke），hits 多一次。
+    #   ② 断言只数了 hits 的总数，没有先验证「焦点确实在 b2 上」——
+    #      前置条件不成立时它测的根本不是「回车能触发按钮」。
+    # 改法：焦点给 b2 所在的窗口（win），并把「焦点确实在 b2」变成一条断言；
+    #   事件用 `event_generate` 定向到 b2，不依赖哪个窗口是活动窗口。
+    win.focus_force()
+    win.update()
     b2.focus_set()
-    root.update()
+    win.update()
+    _focus_ok = (b2.focus_displayof() is not None) or (b2.focus_get() == b2)
+    eq("前置：焦点确实落在按钮上（否则这一项测的不是回车）", bool(_focus_ok), True)
+    _h0 = len(hits)
     b2.event_generate("<Return>")
+    win.update()
     root.update()
-    eq("回车触发", len(hits), 2)
+    eq("回车触发（相对增量，不与前面用例耦合）", len(hits) - _h0, 1)
 
     # 7 聚焦时边框转 FOCUS（不是印泥红），且不改尺寸
     # R1（质检）：这里原来断言 M.SEAL，但实现 `_btn_paint` 取的是 M.FOCUS——
@@ -170,8 +187,15 @@ def main():
     app._btn_paint(b2, focus=False)
 
     # 8 加载态换文案后，恢复时回到建按钮时那句
-    app.btn_loading(b2, True, text="处理中…")
-    eq("加载文案", b2.cget("text"), "处理中…")
+    #
+    # U01（Batch10 10F）：这里原来写 "处理中…"。虽然它只是本测试传进去的示例，
+    # 但报告要求「按钮加载态是否允许省略号」必须明确表态、不得含糊，因为
+    # 口径含糊时下一个人会照着示例写回带省略号的文案。现在明确：
+    # **按钮上的字（含加载态）一律不带省略号**——它是写在按钮上的静态文字，
+    # 不是"正在进行的进度描述"（后者如「正在下载更新…」不算按钮，保留）。
+    # 产品里目前没有 btn_loading(...) 调用点，所以这条只影响示例本身。
+    app.btn_loading(b2, True, text="处理中")
+    eq("加载文案", b2.cget("text"), "处理中")
     app.btn_reset(b2)
     eq("回原文案", b2.cget("text"), "按钮")
 

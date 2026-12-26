@@ -279,6 +279,81 @@ def _load_private_key(path: Path) -> bytes:
     return seed
 
 
+def load_notes_sections(path: "Path") -> dict:
+    """读 --notes-file 的 JSON：`{"fix": [...], "new": [...], "security": [...]}`。"""
+    try:
+        raw = Path(path).read_text("utf-8-sig")
+    except OSError as exc:
+        raise SystemExit(f"无法读取 --notes-file {path}: {exc}") from exc
+    try:
+        data = json.loads(raw)
+    except Exception as exc:
+        raise SystemExit(f"--notes-file 不是合法 JSON: {exc}") from exc
+    return validate_notes_sections(data, "--notes-file")
+
+
+def load_notes_sections_dict(data, label="release.notes_sections") -> dict:
+    """配置里的 `release.notes_sections` 走同一套校验（规则不能漂移）。"""
+    return validate_notes_sections(data, label)
+
+
+def validate_notes_sections(data, label: str = "--notes-file") -> dict:
+    """U06.2①：分组说明的**发布端硬校验**（客户端只容错不拒绝，坏清单不该上线）。
+
+    规则与 `app_updater._validate_manifest` 保持一致：键固定三个、未知键忽略、
+    每组是字符串数组、每条非空且 ≤500 字、每组 ≤50 项。
+    报错要指到「哪个组、第几项、什么原因」，不能只说「不合法」。
+    """
+    if not isinstance(data, dict):
+        raise SystemExit(f"{label} 顶层必须是对象：{{\"fix\": [...], \"new\": [...], \"security\": [...]}}")
+    out = {}
+    names = {"fix": "修复", "new": "新增", "security": "安全"}
+    for key in ("fix", "new", "security"):
+        if key not in data:
+            continue
+        vals = data[key]
+        if vals is None:
+            continue
+        if not isinstance(vals, list):
+            raise SystemExit(f"{label} 的 {key} 组必须是数组（{names[key]} 的条目列表）")
+        if len(vals) > 50:
+            raise SystemExit(
+                f"{label} 的 {key} 组有 {len(vals)} 项，超过每组上限 50 项；请精简"
+            )
+        cleaned = []
+        for i, item in enumerate(vals, 1):
+            if not isinstance(item, str):
+                raise SystemExit(
+                    f"{label} 的 {key} 组第 {i} 项不是字符串（{type(item).__name__}）"
+                )
+            s = item.strip()
+            if not s:
+                raise SystemExit(f"{label} 的 {key} 组第 {i} 项是空字符串")
+            if len(s) > 500:
+                raise SystemExit(
+                    f"{label} 的 {key} 组第 {i} 项有 {len(s)} 字，超过单条上限 500 字；请精简"
+                )
+            cleaned.append(s)
+        if cleaned:
+            out[key] = cleaned
+    # 未知键直接丢弃（不阻碍发布，也不进 manifest）
+    unknown = [k for k in data if k not in ("fix", "new", "security")]
+    if unknown:
+        print(f"[warn] {label} 忽略未知分组: {', '.join(sorted(unknown))}")
+    if not out:
+        raise SystemExit(f"{label} 里没有任何有效条目（fix / new / security 三组全空或缺失）")
+    return out
+
+
+def notes_sections_to_notes(sections: dict) -> str:
+    """把分组摊平成 `notes` 扁平文本（旧客户端兜底，顺序 修复→新增→安全）。"""
+    lines = []
+    for key in ("fix", "new", "security"):
+        for item in sections.get(key) or []:
+            lines.append("· " + str(item).strip())
+    return "\n".join(lines)
+
+
 def build_manifest(args, zip_path: Path, exe_name: str) -> dict:
     zip_name = zip_path.name
     url_base = args.url_base
@@ -313,6 +388,11 @@ def build_manifest(args, zip_path: Path, exe_name: str) -> dict:
         manifest["expires"] = args.expires
     if args.min_version:
         manifest["min_version"] = args._min_version
+    # U06.2①：`notes_sections` 必须在**签名之前**写入——`canonical_manifest_bytes`
+    # 覆盖除 signature/key_id/source 外的全部字段，后加就签不到。
+    sections = getattr(args, "notes_sections", None)
+    if sections:
+        manifest["notes_sections"] = sections
 
     if args.sign_key:
         seed = _load_private_key(Path(args.sign_key))
@@ -435,6 +515,9 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--out", default=None, type=Path, help="输出目录（可来自配置 paths.out，默认 release）")
     ap.add_argument("--platform", default=None, help="zip 文件名平台标识（可来自配置，默认 win64）")
     ap.add_argument("--notes", default=None, help="更新说明（展示给用户，可含换行）")
+    ap.add_argument("--notes-file", default=None,
+                    help="分组更新说明的 JSON 文件：{\"fix\": [...], \"new\": [...], \"security\": [...]}；"
+                         "与 --notes 互斥（同时给出会被拒绝）")
     ap.add_argument("--mandatory", action="store_true", help="标记为强制更新")
     ap.add_argument("--min-version", default=None, help="低于该版本的客户端一律强制更新，如 1.5.0")
     ap.add_argument("--published-at", default=None, help="manifest 发布时间（UTC ISO8601，默认当前 UTC 时间；测试可覆盖）")
@@ -449,6 +532,9 @@ def main(argv: list | None = None) -> int:
     ap.add_argument("--allow-downgrade", action="store_true", help="显式允许生成低于现有 manifest 的版本（危险，会回退最新清单）")
     ap.add_argument("--force", action="store_true", help="已弃用：等同 --republish，仅允许同版本重发，不再允许降级")
     args = ap.parse_args(argv)
+    # 记录「命令行是否显式给了 --notes」，供下面的互斥判断使用
+    # （配置里的 release.notes 不算显式给，只传 --notes-file 时不能被误拒）。
+    args._notes_from_cli = args.notes is not None
 
     config_path = args.config
     if config_path is None and Path("autoupdate.json").is_file():
@@ -464,6 +550,23 @@ def main(argv: list | None = None) -> int:
     args.platform = args.platform or cfg_app.get("platform") or "win64"
     args.manifest_name = args.manifest_name or cfg_paths.get("manifest_name") or "latest.json"
     args.notes = args.notes if args.notes is not None else (cfg_release.get("notes") or "")
+
+    # U06.2③：--notes-file（分组说明）与 --notes 互斥，且优先级为：
+    #   --notes-file > 配置 release.notes_sections > --notes > 配置 release.notes
+    # 互斥只看**命令行显式传入**的 --notes（`_notes_from_cli`）：配置里本来就有
+    # release.notes，只传 --notes-file 时不能把它当成「同时给了 --notes」而拒绝。
+    if args.notes_file and getattr(args, "_notes_from_cli", False):
+        raise SystemExit(
+            "--notes-file 与 --notes 不能同时使用；请只提供 --notes-file（旧客户端兜底由分组自动生成）"
+        )
+    args.notes_sections = None
+    if args.notes_file:
+        args.notes_sections = load_notes_sections(args.notes_file)
+    elif isinstance(cfg_release.get("notes_sections"), dict) and cfg_release.get("notes_sections"):
+        args.notes_sections = load_notes_sections_dict(cfg_release.get("notes_sections"),
+                                                       "--config release.notes_sections")
+    if args.notes_sections:
+        args.notes = notes_sections_to_notes(args.notes_sections)
     if args.src is None:
         args.src = _config_path(cfg_base, cfg_paths.get("dist"))
     elif cfg_base and not args.src.is_absolute():
@@ -566,7 +669,8 @@ def main(argv: list | None = None) -> int:
         manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if len(manifest_bytes) > MAX_MANIFEST_BYTES:
             raise SystemExit(
-                f"manifest 大小 {len(manifest_bytes)} 字节超过客户端上限 {MAX_MANIFEST_BYTES} 字节；请精简 --notes"
+                f"manifest 大小 {len(manifest_bytes)} 字节超过客户端上限 {MAX_MANIFEST_BYTES} 字节；"
+                "请精简说明（--notes 或 --notes-file 的分组条目）"
             )
 
         # 安全顺序落盘：新增/替换当前 zip（不先删旧 zip）-> 同目录原子替换 manifest -> 清理旧 zip

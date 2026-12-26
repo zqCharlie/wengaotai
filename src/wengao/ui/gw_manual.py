@@ -279,33 +279,8 @@ def build(app, win, html_path, show_var=None):
             pass
         return "break"
 
-    # S06：头部右侧的「最大化 / 还原」改走统一图标按钮（不再用 「最大化 ⤢」文字）。
-    # 符号字在不同字体/DPI 下粗细与基线都不一致，还可能缺字形出豆腐块；
-    # IconButton 用 24 网格路径画，热区固定，三档尺寸对得齐。
-    # 图标方向随窗口状态切换，Tooltip 同步换字——与规则/校验/设置窗完全同一套。
-    zoom_btn = app.icon_btn(head, "maximize", toggle_max, size="s",
-                            tip="最大化窗口（F11）", surface=SEAL,
-                            fg=pal["on_accent"],
-                            active_bg=pal["accent_hover"])
-    zoom_btn.pack(side="right", padx=(0, p(10)))
-    # 挂到窗口上：外部（测试、S06 统一审计）要能查到这颗按钮并读它当前图标
-    win._zoom_btn = zoom_btn
-
-    def _sync_max_btn(_e=None):
-        try:
-            if not zoom_btn.winfo_exists():
-                return
-            zoomed = (win.state() == "zoomed")
-            want = "restore" if zoomed else "maximize"
-            if zoom_btn.icon() != want:
-                zoom_btn.set_icon(want, "还原窗口（F11）" if zoomed else "最大化窗口（F11）")
-        except Exception:
-            pass
-    try:
-        win.bind("<Configure>", lambda e: _sync_max_btn() if e.widget is win else None,
-                 add="+")
-    except Exception:
-        pass
+    # 窗内「最大化」图标按钮已去掉：标题栏已有系统最大化按钮，重复入口。
+    # F11 仍走 `win._manual_zoom`（main.py 的 <F11> 绑定与测试依赖它）。
 
     mid = tk.Frame(body, bg=PAPER)
     mid.pack(fill="both", expand=True)

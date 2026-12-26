@@ -142,19 +142,66 @@ def preflight(path):
     return "", ""
 
 
+def _guard(path):
+    r"""N04：两路内核（PDF 与离线自绘）共用的同一道闸，坏文件不放进任何一条路。
+
+    ── 为什么需要这个函数 ──────────────────────────────────────────────
+    `preflight()` 原先**只在 `pdf_for()` 里调用**，而 `render_page()` / `page_count()`
+    在 `mode()[0] == "paint"`（用户显式选了离线自绘，或 auto 因无 Office 而回退到
+    paint）时**在调用 `pdf_for()` 之前就 return 了**，于是整条预检被绕过。
+
+    实测（5 个坏文件，2026-12-25）退化有两类：
+
+    ① **错码**：`EMPTY` 与 `ENCRYPTED` 都被自绘报成 `DAMAGED`。
+       加密文档被说成"文件打不开"最要命——用户按提示去重新下载，怎么下都是同一份
+       加密文件，永远修不好。preflight 明明算出了正确原因，却在 paint 路上没人用。
+
+    ② **文案泄漏内部异常**：`gw_paint.read_blocks` 是
+       `raise PaintError("DAMAGED", "文件打不开：%s" % exc)`，把 python-docx 的原文
+       直接拼进界面，用户看到的是
+       `Package not found at 'C:\Users\<用户名>\...\empty.docx'`
+       这种带本机绝对路径和英文栈信息的句子。`_plain_reason()` 只给回退路径用，
+       走 paint 这条路根本没经过它。
+
+    所以这里做成「先预检，判不过就抛 `PreviewError`」，让 paint 与 pdf 得到**同一个
+    错码和同一句中文**。预检只读文件头和 zip 目录，几十毫秒，对正常文件可忽略。
+    """
+    code, msg = preflight(path)
+    if code:
+        raise PreviewError(code, msg)
+
+
 def _office_pids():
-    """当前在跑的 Office 进程 pid 集合；拿不到就回空集（清理时自然什么都不杀）。"""
+    """当前在跑的 Office 进程 pid 集合；拿不到就回空集（清理时自然什么都不杀）。
+
+    ── 2026-12-25（Batch10 附带的真缺陷）：`stdout` 可能是 None ──────────
+    原实现直接 `subprocess.run(...).stdout` 然后 `.splitlines()`，在本机实测崩了：
+    `AttributeError: 'NoneType' object has no attribute 'splitlines'`。
+
+    触发条件很隐蔽——**只在有进程名含非 ASCII 字节时发生**：`text=True` 走 locale
+    编码（中文系统是 GBK），`tasklist` 输出的进程描述里带中文时，若解码器按别的
+    编码去读（本机实测按 UTF-8 去解 GBK 的 0xd4 字节）就抛 UnicodeDecodeError，
+    子进程管道读线程死掉，`CompletedProcess.stdout` 落成 **None**。
+
+    这个缺陷平时看不出来：机器上没跑 WPS/Word 时输出很短、纯 ASCII，一切正常；
+    一旦用户开着 WPS（正是"超时要清理进程"的场景！）就可能崩在清理逻辑里。
+    脆弱点有两处，都要补：
+      ① 显式 `encoding="mbcs"` + `errors="replace"`，不再让 locale 猜；
+      ② `out or ""` 兜底，即便拿到 None 也当空输出处理。
+    """
     if os.name != "nt":
         return set()
     try:
         out = subprocess.run(
             ["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
+            encoding="mbcs", errors="replace",
             timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return set()
     pids = set()
-    for line in out.splitlines():
+    # out 可能是 None（见上面的 docstring），统一兜成空串
+    for line in (out or "").splitlines():
         cells = [c.strip('"') for c in line.split('","')]
         if len(cells) < 2 or cells[0].strip('"').lower() not in _OFFICE_EXE:
             continue
@@ -198,12 +245,33 @@ def _export_pdf_timed(docx_path, pdf_path, engine, timeout=None):
     box = {"done": False, "exc": None}
 
     def work():
+        # ── N03（Batch10）：子线程必须自己 CoInitialize ──────────────────
+        # COM 初始化是**线程局部**的，绝不从父线程继承。调用方（main.py、
+        # gw_taskrun.py）在主线程里 CoInitialize 过，对这个新线程毫无作用。
+        # 不初始化就直接 DispatchEx，会拿到 `CoInitialize has not been called`，
+        # _office_app 捕获后抛 NO_OFFICE → pdf_for 试完 wps/word 全失败 →
+        # 恒降级到离线自绘。结果就是「装了 Word/WPS 的机器反而一直看自绘」，
+        # 而且用户完全不知道为什么。这个坑在 Linux 上永远测不出来（没有 COM）。
+        com_inited = False
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+            com_inited = True
+        except Exception:                 # noqa: BLE001  没有 pywin32 就照旧走
+            pass
         try:
             E.export_pdf(docx_path, pdf_path, engine)
         except BaseException as exc:      # noqa: BLE001  线程里必须兜住，否则静默消失
             box["exc"] = exc
         finally:
             box["done"] = True
+            # 必须成对释放。线程马上结束，漏掉也只是泄漏；但同一个线程池若复用
+            # 就会累积引用计数，所以按规矩收尾。
+            if com_inited:
+                try:
+                    pythoncom.CoUninitialize()
+                except Exception:         # noqa: BLE001
+                    pass
 
     before = _office_pids()
     th = threading.Thread(target=work, name="gw-preview-export", daemon=True)
@@ -240,16 +308,75 @@ def _engine_chain():
     return out
 
 
+_TECH_HINTS = (
+    "CoInitialize", "CoCreateInstance", "COM", "pywin32", "pythoncom",
+    "Dispatch", "lxml", "_Element", "overrides", "docx.opc",
+    "Traceback", "AttributeError", "TypeError", "KeyError", "ValueError",
+)
+
+
+def _plain_reason(why):
+    """把技术性异常文本换成用户能懂的一句话（N03）。
+
+    note 是直接显示在预览区下方给用户看的，不能出现 `CoInitialize has not
+    been called`、`'lxml.etree._Element' object has no attribute 'overrides'`
+    这类东西——用户看不懂，还会以为软件坏了。原始异常由调用方写调试日志。
+    """
+    text = str(why or "").strip()
+    if not text:
+        return "Word/WPS 调用失败，已改用离线预览。"
+    low = text.lower()
+    if "coinitialize" in low or "coinitialize has not been called" in low:
+        return "Word/WPS 调用失败（组件未初始化），已改用离线预览。"
+    if any(h.lower() in low for h in _TECH_HINTS):
+        return "Word/WPS 调用失败，已改用离线预览。"
+    return text
+
+
+def _log_cause(path, exc):
+    """N04：把底层原始异常写进调试日志，界面只留中文说明。
+
+    为什么日志放在这一层写：`gw_paint` 是**底层纯模块**，分层约定只允许依赖
+    `gw_measure`（`test_layers.py` 会拦），所以它用 `raise ... from exc` 把原始
+    异常挂在 `__cause__` 上传上来，由这里负责落盘。这样既守住分层，
+    又保住「排障时能查到真实异常」这个能力。
+
+    日志里只留文件名不留完整路径：`data/logs/*.jsonl` 有可能被用户打包发出来，
+    不该把 `C:\\Users\\<用户名>` 带出去。
+    """
+    try:
+        from wengao.infra import gw_log as L
+        L.log("preview.paint_read_failed", module="preview", level="warn",
+              file=os.path.basename(str(path)),
+              err="%s: %s" % (type(exc).__name__, exc))
+    except Exception:                           # noqa: BLE001
+        pass                                    # 记日志失败绝不能影响预览
+
+
+def _paint_call(fn, docx_path, *args, **kwargs):
+    """调 `gw_paint` 的统一封装：`PaintError` 转 `PreviewError`，原始异常入日志。
+
+    N04 之前两处（`_fallback_paint` / `render_page` / `page_count`）各自
+    `except PA.PaintError as exc: raise PreviewError(exc.code, exc.msg)`，
+    `__cause__` 里的原始异常就此断掉。走这个封装，三条路都能留证据。
+    """
+    from wengao.doc import gw_paint as PA
+    try:
+        return fn(docx_path, *args, **kwargs)
+    except PA.PaintError as exc:
+        cause = exc.__cause__
+        if cause is not None:
+            _log_cause(docx_path, cause)
+        raise PreviewError(exc.code, exc.msg)
+
+
 def _fallback_paint(docx_path, page, box_w, box_h, dpi_cap, why):
     """回退到离线自绘，并把原因记下来（界面能看到「为什么不是 Word 效果」）"""
     from wengao.doc import gw_paint as PA
     _LAST["mode"] = "paint"
-    _LAST["note"] = why
-    try:
-        return PA.render_page(docx_path, page, box_w, box_h,
-                              max_px_per_mm=min(4.2, dpi_cap / 25.4))
-    except PA.PaintError as exc:
-        raise PreviewError(exc.code, exc.msg)
+    _LAST["note"] = _plain_reason(why)
+    return _paint_call(PA.render_page, docx_path, page, box_w, box_h,
+                       max_px_per_mm=min(4.2, dpi_cap / 25.4))
 
 
 def cache_dir():
@@ -282,9 +409,7 @@ def pdf_for(docx_path):
     R08：先预检、再带超时导出、失败按内核链回退；回退不了就报明确的错，
     绝不无提示地把损坏文件交给 COM 一直等下去。
     """
-    why_code, why = preflight(docx_path)
-    if why_code:
-        raise PreviewError(why_code, why)
+    _guard(docx_path)          # N04：与 paint 分支共用同一道闸
 
     chain = _engine_chain()
     if not chain:
@@ -346,10 +471,8 @@ def _open(pdf_path):
 def page_count(docx_path):
     if mode()[0] == "paint":
         from wengao.doc import gw_paint as PA
-        try:
-            return PA.page_count(docx_path)
-        except PA.PaintError as exc:
-            raise PreviewError(exc.code, exc.msg)
+        _guard(docx_path)      # N04：paint 这条路以前整段绕过 preflight
+        return _paint_call(PA.page_count, docx_path)
     try:
         pdf, _ = pdf_for(docx_path)
     except PreviewError as exc:
@@ -371,10 +494,7 @@ def _fallback_paint_count(docx_path, why):
     from wengao.doc import gw_paint as PA
     _LAST["mode"] = "paint"
     _LAST["note"] = why
-    try:
-        return PA.page_count(docx_path)
-    except PA.PaintError as exc:
-        raise PreviewError(exc.code, exc.msg)
+    return _paint_call(PA.page_count, docx_path)
 
 
 def render_page(docx_path, page, box_w, box_h, dpi_cap=150):
@@ -382,16 +502,17 @@ def render_page(docx_path, page, box_w, box_h, dpi_cap=150):
 
     R08：损坏文件在 preflight 就报错；导出超时/失败回退离线自绘并记 note，
     不把界面卡在 COM 里。
+
+    N04：预检**必须在选分支之前**。原先 paint 分支先 return，等于整条预检被绕过，
+    坏文件的错码退化成 DAMAGED、文案里还带着本机绝对路径（见 `_guard` 说明）。
     """
     if mode()[0] == "paint":
         from wengao.doc import gw_paint as PA
+        _guard(docx_path)      # N04：paint 与 pdf 走同一道闸，错码与文案一致
         _LAST["mode"] = "paint"
         _LAST["note"] = ""
-        try:
-            return PA.render_page(docx_path, page, box_w, box_h,
-                                  max_px_per_mm=min(4.2, dpi_cap / 25.4))
-        except PA.PaintError as exc:
-            raise PreviewError(exc.code, exc.msg)
+        return _paint_call(PA.render_page, docx_path, page, box_w, box_h,
+                           max_px_per_mm=min(4.2, dpi_cap / 25.4))
     _LAST["mode"] = "pdf"
     try:
         pdf, _ = pdf_for(docx_path)

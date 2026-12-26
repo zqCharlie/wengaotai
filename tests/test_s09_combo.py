@@ -360,6 +360,86 @@ for key in [k for k, _ in T.ORDER]:
 rec("11 套主题下条子/强调条/选中底色都正确", not bad, bad)
 
 
+# ------------------------------------------------ ⑧ 二次点击（2026-12-26 用户报）
+print("\n[八] 已持有焦点时再次点击仍能展开（按钮只能点一次 bug）")
+# 本机测试进程拿不到真实窗口焦点（Tk 的 focus 命令恒回退到根窗口 '.'），
+# 所以「焦点在谁身上」一律用 monkeypatch 注入 focus_get 观测量，测的是
+# _on_focus_out 的真实分支；开合行为则直接走 _toggle()/_pick() 真实入口。
+c2 = UI.GwCombo(root, VALUES, width_chars=12, pal=pal, px=px, font=app.f_ui_s)
+c2.pack(padx=20, pady=20)
+pump()
+c2.focus_set()
+pump()
+c2._toggle()
+pump(3)
+rec("首次点击能展开", c2._popup is not None)
+_focus_calls = []
+_orig_fs = c2.focus_set
+
+
+def _spy_fs(*a, **k):
+    _focus_calls.append(1)
+    return _orig_fs(*a, **k)
+
+
+c2.focus_set = _spy_fs
+c2._pick(2)
+pump(3)
+rec("选完自动收起", c2._popup is None)
+rec("收起后确实请求了 focus_set（焦点回根控件）", len(_focus_calls) >= 1, len(_focus_calls))
+c2.focus_set = _orig_fs
+c2._toggle()
+pump(3)
+rec("第二次点击仍能展开（旧代码此处弹窗被 FocusOut 关掉）", c2._popup is not None)
+# 弹窗开着时再点一次根控件 → 应该收起（toggle 语义不退化）
+c2._toggle()
+pump(3)
+rec("开着时再点一次收起", c2._popup is None)
+# 连续开合三轮，不能只灵一次
+ok_rounds = 0
+for _ in range(3):
+    c2._toggle()
+    pump(3)
+    if c2._popup is not None:
+        ok_rounds += 1
+    c2._toggle()
+    pump(3)
+rec("连续三轮开合都正常", ok_rounds == 3, ok_rounds)
+
+# 焦点落点在弹窗子树内 → 不关（打开瞬间根控件收 FocusOut 的就是这种）
+c2._toggle()
+pump(3)
+_orig_fg = c2.focus_get
+c2.focus_get = lambda: c2._rows
+c2._on_focus_out()
+pump(1)
+rec("焦点落在弹窗子树内时不被误关", c2._popup is not None)
+# 真实事件顺序：open() 末尾把焦点移进弹窗 → 根控件当场收到 <FocusOut>。
+# 这一瞬（_opening 尚未被 after_idle 清掉）必须忽略，否则弹窗刚建就被关。
+# 注意：pump() 会跑 update()，而 update 会处理 idle 回调把 _opening 清掉，
+# 所以这里**不 pump**，直接观察 open() 返回那一刻的状态（真机上 FocusOut
+# 事件先于 idle 回调派发）。
+if c2._popup is not None:
+    c2._close()
+pump(2)
+c2._toggle()          # 重新打开；此刻 _opening 应为真、idle 回调还没跑
+rec("打开瞬间 _opening 闸为真", getattr(c2, "_opening", False) is True,
+    "popup=%s _opening=%s" % (c2._popup, getattr(c2, "_opening", None)))
+c2.focus_get = lambda: root   # 根控件刚把焦点交出去，focus_get 甚至还没更新
+c2._on_focus_out()
+rec("打开瞬间的 FocusOut 不把弹窗关掉（_opening 闸生效）", c2._popup is not None,
+    "popup=%s _opening=%s" % (c2._popup, getattr(c2, "_opening", None)))
+pump(2)
+rec("idle 回调把闸清掉（_opening 复位）", getattr(c2, "_opening", False) is False)
+# 焦点落点在别处（真的离开）→ 必须关；闸不能把「点别处关窗」一起废掉
+c2._on_focus_out()
+pump(1)
+rec("焦点真的离开时仍会收起（闸没把关闭功能废掉）", c2._popup is None)
+c2.focus_get = _orig_fg
+c2.destroy()
+pump(1)
+
+
 root.destroy()
 print("\n" + "=" * 78)
 if FAILED:

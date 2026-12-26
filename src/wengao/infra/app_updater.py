@@ -265,53 +265,189 @@ def _self_name() -> str:
         return ""
 
 
-def _harden_apply_bat(bat: Path, log=None) -> bool:
-    r"""把替换脚本的 DACL 收窄到「SYSTEM + Administrators + 本用户」，并阻断继承。
+def _harden_apply_bat(bat: Path, log=None, elevated=False) -> bool:
+    r"""把替换脚本的 DACL 收窄到「SYSTEM + Administrators（+ 非提权时的本用户）」。
 
     为什么这条最关键：提权风险的本质是「低权限进程能改写将要被 elevated 执行的脚本」。
     只要这个文件本身不可被低权限改写，链就断了——**与父目录是否用户可写无关**。
-    用 `icacls` 实现（系统自带、无需 pywin32）：
 
-        /inheritance:r   去掉继承来的 ACE（父目录的 Users 写权限不再生效）
-        /grant:r         *S-1-5-18:F *S-1-5-32-544:F *<用户SID>:F
+    ── N02（Batch10）：这里改了三处，都是安全口径收紧 ──────────────────
 
-    `:r` 是替换语义，避免「加一条 deny」反而漏掉别的 allow 项。
+    **① 提权场景绝不授当前用户**
+    UAC 拆分令牌下，"中完整性进程"和"提权进程"**共享同一个用户 SID**。
+    旧实现把 `*<当前用户SID>:F` 授回去，等于把我刚要堵的那个口子又打开：
+    同用户的普通权限进程照样能改写这个 bat，而它随后由 elevated cmd 执行。
+    所以提权时只授 SYSTEM + Administrators：
+    `.git` 说的"当前用户"在提权语境下根本不是安全边界。
 
-    返回 True 表示已加固成功（调用方据此决定是否还需要别的判据）。
+    **② fail-closed（旧的从宽口径已删除）**
+    旧实现在 icacls 失败、输出解析为空、取不到 SID 时一律返回 False，
+    但调用方把 False 当成"加固没做成，但也许没事"继续走（balanced 下靠
+    `_has_lowpriv_writer` 兜）。提权场景这是不可接受的：**判断不了就拒绝**。
+    这里返回 False，调用方对提权场景一律视为"无法确认安全"。
 
-    为什么要有 SID 兜底：`whoami` 拿不到 SID 时（子进程被拦、环境异常）
-    若直接放弃加固，就会从「有实质防线」退化成「只剩告警」。而当前用户本来
-    就有 `icacls` 认识的名称形式，用它做兜底唯一的风险是用户名含 icacls
-    元字符——所以只在用户名干净（无空格与 `()*:,;=&|<>` 等）时才用。
+    **③ 回读校验，不认 icacls 退出码**
+    icacls 返回 0 只代表"命令执行完了"，不代表 DACL 真的是我们要的样子
+    （继承可能没断干净、可能还留着别的 Allow 项）。所以加固后重新读一遍
+    实际 DACL，逐条断言：继承必须已关闭、带写权限的 Allow 主体必须是白名单。
+
+    返回 True 表示"已加固 **且已回读确认**"，调用方据此判断提权链是否真断了。
     """
     if not _IS_WINDOWS:
         return False
     try:
-        sid = _current_user_sid()
-        name = ""
-        if not sid:
-            # 兜底一：DOMAIN\user 形式（whoami 不带 /user 也能取）
-            raw = _self_name()
-            if raw and not any(ch in raw for ch in ' ()*:,;=&|<>"\'%!^'):
-                name = raw
-        if not sid and not name:
-            if log:
-                log("替换脚本 ACL 未收窄：取不到当前用户 SID 与安全的用户名形式")
-            return False
-        who = ("*%s" % sid) if sid else name
-        grants = ["*S-1-5-18:F", "*S-1-5-32-544:F", "%s:F" % who]
+        grants = ["*S-1-5-18:F", "*S-1-5-32-544:F"]
+        if not elevated:
+            # 非提权无权限边界，本用户留在里面是必要且安全的（否则自己也改不了）
+            sid = _current_user_sid()
+            name = ""
+            if not sid:
+                raw = _self_name()
+                if raw and not any(ch in raw for ch in ' ()*:,;=&|<>"\'%!^'):
+                    name = raw
+            if sid:
+                grants.append("*%s:F" % sid)
+            elif name:
+                grants.append("%s:F" % name)
+            else:
+                if log:
+                    log("替换脚本 ACL 未收窄：取不到当前用户 SID 与安全的用户名形式")
+                return False
         cmd = [str(_system32_dir() / "icacls.exe"), str(bat),
                "/inheritance:r", "/grant:r"] + grants
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
                            encoding="mbcs", errors="replace")
-        ok = r.returncode == 0
+        if r.returncode != 0:
+            if log:
+                log("替换脚本 ACL 收窄失败（icacls 退出码 %d）：%s"
+                    % (r.returncode, (r.stdout or r.stderr or "").strip()[:160]))
+            return False
+
+        # ── ③ 回读校验：不信退出码，只信实际 DACL ────────────────────
+        ok, why = _verify_hardened_acl(bat, elevated=elevated, log=log)
         if log:
-            log("替换脚本 ACL %s：%s" % ("已收窄" if ok else "收窄失败",
-                                        (r.stdout or r.stderr or "").strip()[:160]))
+            log("替换脚本 ACL %s（%s）：%s"
+                % ("已收窄并复核通过" if ok else "复核未通过",
+                   "提权/仅 SYSTEM+Administrators" if elevated else "非提权/含本用户",
+                   why))
         return ok
     except Exception as exc:  # noqa: BLE001
         if log:
             log("替换脚本 ACL 加固异常：%r" % (exc,))
+        return False
+
+
+# 加固后允许保留「写权限」的主体（小写）。提权场景只留前两个。
+_ACL_SAFE_ELEVATED = (
+    "nt authority\\system",
+    "builtin\\administrators",
+    "nt authority\\administrators",
+    "nt service\\trustedinstaller",   # 极少见，但授了也不算风险
+)
+
+
+def _verify_hardened_acl(bat: Path, elevated=False, log=None):
+    """回读实际 DACL，确认加固真的生效了（N02 ③）。
+
+    返回 (ok, 说明)。判据：
+
+    - 必须能读到 DACL（读不到 = 无法确认 = 不通过，fail-closed）；
+    - 不允许存在**继承来的** Allow 项（`(IO)` 标记）——继承没断干净，
+      父目录重新授权就等于又把口子开了；
+    - 带写权限的 Allow 主体必须在白名单内；提权场景额外禁止出现当前用户 SID/名称。
+
+    为什么不用 ctypes 的 GetNamedSecurityInfoW 复核：`_acl_entries()` 已经
+    在 `icacls` 输出上踩平了"首行路径与 ACE 挤在一起""继承项要剔除"这些坑，
+    再引一套结构体解析只会多一处可能出错的地方。
+    """
+    entries = _acl_entries(bat)
+    if not entries:
+        return False, "读不到 DACL，无法确认是否安全（按 fail-closed 处理）"
+
+    me_name = (_self_name() or "").lower()
+    me_sid = ""
+    if elevated:
+        # 提权场景要额外确认"当前用户不在名单里"。用 SID 比名字可靠。
+        try:
+            me_sid = (_current_user_sid() or "").lower()
+        except Exception:      # noqa: BLE001
+            me_sid = ""
+
+    writers = []
+    for name, perms in entries:
+        atoms = _perm_atoms(perms)
+        if "I" in atoms:
+            # 继承来的 ACE（icacls 标记 `(I)`）：`/inheritance:r` 之后不该再出现。
+            #
+            # **踩过的坑**：第一版查的是 `"IO"`，那是**仅继承**（inherit-only，
+            # 只作用于子对象），跟 `(I)`（继承自父对象）是两回事；更致命的是
+            # `_acl_entries()` 早已把 `(IO)` 项滤掉了，所以那段检查根本不可达，
+            # 等于恒为假。实测：一个完全没加固的文件（三条 `(I)` 项）会被判成
+            # 「继承已关闭」，回读校验的一半是空的。
+            return False, "仍存在继承来的 ACE（%s），继承未断干净" % name
+        if not (atoms & _PERM_WRITE):
+            continue
+        writers.append((name, perms))
+
+    if not writers:
+        return False, "读到的 DACL 里没有任何带写权限的 Allow 项（异常状态）"
+
+    for name, perms in writers:
+        if name.startswith(_ACL_SAFE_ELEVATED):
+            continue
+        if not elevated:
+            # 非提权：本用户可以写，这是预期的
+            if me_name and name == me_name:
+                continue
+            continue        # 非提权不做主体白名单限制（无权限边界）
+        # ── 提权场景：这里任何额外主体都是风险 ──────────────────────
+        if me_sid and me_sid in name:
+            return False, "提权场景仍把写权限授给了当前用户（%s）" % name
+        if me_name and name == me_name:
+            return False, "提权场景仍把写权限授给了当前用户（%s）" % name
+        return False, "提权场景出现非 SYSTEM/Administrators 的写权限主体（%s）" % name
+
+    return True, "写权限主体 %d 个，均在白名单内，继承已关闭" % len(writers)
+
+
+def _write_bat_hardened(bat: Path, content: str, elevated=False, log=None) -> bool:
+    """**一步到位**：先建空文件并立刻加固 ACL，再把内容写进去（N02 ②）。
+
+    旧流程是 `_write_bat()` 正常创建+写入 → 再 `icacls` 收窄，中间那段窗口
+    （TOCTOU）里文件是按**父目录继承 ACL** 存在的。若父目录允许低权限写
+    （`%LOCALAPPDATA%` 恰恰经常如此），攻击者可以在这个窗口里抢先改写内容，
+    等我们加固时改的已经是一份被投毒的脚本。
+
+    新流程把窗口压到"文件还是空的时候"：空文件里没有可劫持的内容，被抢先改写
+    也只是被清空，随后我们才覆盖写真正的内容。
+
+    **返回值语义（N02 修订）**：返回的是「加固是否成功」，不是「内容是否写入」。
+    内容**总是**会写进去，原因分两种场景：
+
+    - 加固成功：窗口已关，这是我们想要的正常路径；
+    - 加固失败：窗口没关，但**是否构成风险取决于是否提权**。非提权进程没有
+      权限边界（谁都只能是自己），这个窗口本来就不是风险，此时若因为加固失败
+      就不写内容，等于把普通用户的更新功能也一起弄坏了——这是不可接受的回退。
+      提权场景才是危险的，由调用方按 fail-closed 一律拒绝执行（脚本留在盘上
+      但绝不运行，风险只在"执行"这一步发生）。
+
+    所以判定权留给调用方：`elevated and not 返回值` → 拒绝。
+    """
+    try:
+        bat.parent.mkdir(parents=True, exist_ok=True)
+        # 1) 先建出空文件（内容为空，没有可被投毒的东西）
+        with open(bat, "w", encoding="utf-8"):
+            pass
+        # 2) 立刻收窄
+        hardened = _harden_apply_bat(bat, log=log, elevated=elevated)
+        # 3) 写真正的脚本内容。**必须复用 `_write_bat`**：它负责按系统 ANSI
+        #    代码页（中文=GBK）编码、并在 UTF-8 时补 `chcp 65001`，自己另写
+        #    一套会让中文 exe 名在 cmd 里变乱码、`if exist` 判定失败。
+        _write_bat(bat, content)
+        return hardened
+    except Exception as exc:      # noqa: BLE001
+        if log:
+            log("替换脚本写入失败：%r" % (exc,))
         return False
 
 
@@ -401,7 +537,7 @@ def _acl_entries(path: Path) -> list:
     return out
 
 
-def _has_untrusted_writer(paths) -> bool:
+def _has_untrusted_writer(paths, elevated=False) -> bool:
     r"""这些路径上是否存在「低权限也能写」的授权（用于判断提权链是否成立）。
 
     判据：`icacls <path>` 里每条带写权限的 Allow 项，看主体是否是
@@ -415,8 +551,16 @@ def _has_untrusted_writer(paths) -> bool:
     `icacls` 是系统自带、输出稳定（`DOMAIN\user:(OI)(CI)(M)`），还可以
     直接按图标量，比自己解结构体可靠得多。
 
-    取不到结果的场合一律返回 False（从宽）。理由：真正要被执行的那个 .bat
-    由 `_harden_apply_bat` 收窄 DACL 兜底，这里再拦一遍只会误伤正常用户。
+    ── N02（Batch10）：fail-open 已改为按场景区分 ──────────────────────
+
+    旧实现在取不到结果时**一律**返回 False（从宽），理由是"真正执行的 bat
+    由 `_harden_apply_bat` 兜着"。这个理由在加固能成功时成立，但加固本身
+    也可能失败（icacls 缺失、被拦、DACL 读不出来）——那时两层判据同时从宽，
+    等于没有任何防线。
+
+    现在：`elevated=True`（提权场景）时**读不到就当危险**（返回 True），
+    因为提权语境下"判断不了"必须等于"拒绝"；非提权才保持从宽（无权限边界，
+    拦了只会误伤正常用户）。
     """
     if not _IS_WINDOWS:
         return False
@@ -430,7 +574,13 @@ def _has_untrusted_writer(paths) -> bool:
         # 解析交给 `_acl_entries()`：icacls 首行是「路径 + 第一条 ACE」挤在一起，
         # 内联按 `:` 切会把路径混进主体名（曾把 `C:\Windows` 判成危险）；
         # 继承专用项（IO）也已在那边剔除。
-        for name, perms in _acl_entries(p):
+        entries = _acl_entries(p)
+        if not entries:
+            if elevated:
+                # fail-closed：提权场景读不到 DACL = 无法排除风险
+                return True
+            continue
+        for name, perms in entries:
             # 只看**带写权限**的条目。必须按原子集合判：`(RX,WD,AD)` 里没有独立的
             # `(W)` 但确实可写，用子串 `"(W)"` 判断会漏掉它（第一版就这么漏的）。
             if not (_perm_atoms(perms) & _PERM_WRITE):
@@ -1481,6 +1631,25 @@ class AutoUpdater:
                 raise UpdateError(f"manifest 的 min_version 不合法: {mv!r}")
         if "notes" in manifest and manifest["notes"] is not None and not isinstance(manifest["notes"], str):
             raise UpdateError("manifest 的 notes 不合法")
+        # U06.2①：可选的 `notes_sections`——固定三个键（fix/new/security），
+        # 每组是字符串数组；未知键忽略不参与渲染；存在且非 None 时必须合规。
+        if manifest.get("notes_sections") is not None:
+            ns = manifest["notes_sections"]
+            if not isinstance(ns, dict):
+                raise UpdateError("manifest 的 notes_sections 不合法")
+            for key in ("fix", "new", "security"):
+                vals = ns.get(key)
+                if vals is None:
+                    continue
+                if not isinstance(vals, list):
+                    raise UpdateError("manifest 的 notes_sections 不合法")
+                if len(vals) > 50:
+                    raise UpdateError("manifest 的 notes_sections 不合法")
+                for item in vals:
+                    if not isinstance(item, str) or not item.strip():
+                        raise UpdateError("manifest 的 notes_sections 不合法")
+                    if len(item) > 500:
+                        raise UpdateError("manifest 的 notes_sections 不合法")
         if "mandatory" in manifest and manifest["mandatory"] is not None and not isinstance(manifest["mandatory"], bool):
             raise UpdateError("manifest 的 mandatory 不合法")
         for field in ("published_at", "expires"):
@@ -2102,12 +2271,17 @@ class AutoUpdater:
 
         注意调用时机：本方法在**写出替换脚本之后**（加固失败时）被调用，用于决定
         是否拒绝。它只是「兜底判据」——真正消除风险的是 `_harden_apply_bat`。
+
+        N02：异常分支从 fail-open 改为 **fail-closed**（返回 True）。旧实现
+        在这里 `return False`（"判断不了就从宽"），可它恰恰只在"加固也失败了"
+        的时候被调用——两层判据同时从宽等于没有防线。这里的语义是
+        "存在无法排除的风险"，所以判不了就要当成风险。
         """
         try:
-            return _has_untrusted_writer([self.work_dir, self.work_dir.parent])
+            return _has_untrusted_writer([self.work_dir, self.work_dir.parent],
+                                         elevated=True)
         except Exception:
-            # 判断不了就从宽：真正要被执行的那个脚本由 _harden_apply_bat 兜着
-            return False
+            return True
 
     def _active_apply_locks(self, max_age: float = 24 * 3600) -> list[Path]:
         """返回 work_dir 中 24h 内仍活动的 apply_update_*.lock（bat 替换脚本运行标记）。"""
@@ -2313,58 +2487,64 @@ class AutoUpdater:
             from_safe = self.current_version.replace("/", "_")
             backup_path = self.backup_dir / f"{from_safe}-{stamp}"
             try:
-                _write_bat(
-                    bat,
-                    render_apply_bat(
-                        str(self.app_dir),
-                        str(staging),
-                        os.getpid(),
-                        self.exe_name,
-                        restart,
-                        backup=str(backup_path),
-                        work_dir=str(self.work_dir),
-                        log_path=str(log_path),
-                        lock_path=str(lock_path),
-                        from_version=self.current_version,
-                        to_version=version,
-                    ),
+                # ── N02 ②：写入与加固合并成一步，消灭 TOCTOU 窗口 ────────
+                # 旧流程是「正常写 bat → 再 icacls 收窄」，中间的窗口里脚本按
+                # 父目录继承 ACL 存在；%LOCALAPPDATA% 往往允许低权限写，攻击者
+                # 可以抢先投毒。现在是「建空文件 → 立刻加固 → 再写内容」，
+                # 窗口里只有空文件，没有可劫持的内容。
+                #
+                # 注意 elevated 的取值：必须在写之前就知道要不要只授 SYSTEM+Admin，
+                # 所以先算 elevated_now，再写。旧代码是写完才判断提权，顺序错了。
+                #
+                # 返回值只表示"加固是否成功"，内容一定会写（详见 `_write_bat_hardened`
+                # 的返回值说明）。加固失败是否拒绝，由下面的 elevated 分支决定。
+                elevated_now = _is_process_elevated() or bool(self._elevated_pending)
+                bat_content = render_apply_bat(
+                    str(self.app_dir),
+                    str(staging),
+                    os.getpid(),
+                    self.exe_name,
+                    restart,
+                    backup=str(backup_path),
+                    work_dir=str(self.work_dir),
+                    log_path=str(log_path),
+                    lock_path=str(lock_path),
+                    from_version=self.current_version,
+                    to_version=version,
                 )
+                self._bat_hardened = _write_bat_hardened(
+                    bat, bat_content, elevated=elevated_now, log=self._log)
+                if not bat.exists() or bat.stat().st_size == 0:
+                    # 这里才是真的"没写进去"（磁盘满/被杀软锁/权限拒绝）。
+                    # 与"加固失败"是两回事，别混成一条报错。
+                    raise UpdateError("替换脚本未能写入（%s），拒绝执行更新" % bat)
 
-                # 写完立刻收窄 DACL：这个 .bat 马上会被（可能 elevated 的）cmd 执行，
-                # 若它可被低权限进程改写就是提权入口。加固成功 → 提权链已断，
-                # 比「告警后照旧放行」实质得多（见 `_harden_apply_bat` 的说明）。
-                self._bat_hardened = _harden_apply_bat(bat, log=self._log)
-                elevated_now = _is_process_elevated()
                 if self._bat_hardened:
-                    if self._elevated_pending or elevated_now:
-                        self._log("[update] 替换脚本 ACL 已收窄，提权场景下脚本劫持风险已消除")
-                elif self._elevated_pending or elevated_now:
+                    if elevated_now:
+                        self._log("[update] 替换脚本 ACL 已收窄（仅 SYSTEM/Administrators）"
+                                  "并复核通过，提权场景下脚本劫持风险已消除")
+                elif elevated_now:
+                    # ── N02 ③：提权场景 fail-closed ────────────────────
+                    # 旧逻辑在加固失败时还会继续往下走（balanced 下靠
+                    # `_has_lowpriv_writer` 兜底），但那个兜底是 fail-open 的：
+                    # 判不了就当没事。提权场景下"判断不了"必须等于"拒绝"。
                     mode = self.policy.elevated_install
                     if mode == "allow":
-                        # 显式 allow（旧参数 allow_elevated_install=True 或 policy 指定）
-                        # → 用户/构建方已明确接受该风险，只记一条日志。
-                        self._log("[update] 提权运行且替换脚本 ACL 未收窄，"
+                        # 显式 allow（用户/构建方已经书面接受该风险）
+                        self._log("[update] 提权运行且替换脚本 ACL 未能确认收窄，"
                                   "按 allow 策略继续（已显式允许 elevated 自更新）")
-                    elif mode == "block":
-                        # 正常情况下 `_check_install_preconditions()` 已经拦掉，走不到这里；
-                        # 保留是为了防止将来有人只调 `_install()` 时绕过预检。
-                        raise UpdateError(
-                            "检测到当前进程以管理员权限运行，拒绝执行自更新（policy=strict）"
-                        )
-                    elif self._has_lowpriv_writer():
-                        # balanced 的兜底判据：加固失败 + 实测确有低权限写入者 = 真风险。
-                        raise UpdateError(
-                            "检测到当前进程以管理员权限运行，且更新工作目录存在低权限写入者"
-                            "（ACL 允许 Everyone/Users 之类的主体写入），同时未能收窄替换脚本的"
-                            "访问控制，存在本地提权/脚本劫持风险，拒绝执行自更新。"
-                            "请把更新工作目录 %s 的 ACL 收窄到仅 Administrators 与当前用户后再试"
-                            % self.work_dir
-                        )
                     else:
-                        # 加固失败但没有低权限写入者：脚本所在目录本来就只有
-                        # SYSTEM/Administrators/本用户可写，不存在能改写它的人。
-                        self._log("[update] 提权运行；替换脚本 ACL 收窄未成功，"
-                                  "但工作目录经实测无低权限写入者，继续安装")
+                        # block 与 balanced 在这里**行为一致**：一律拒绝。
+                        # 区别只在提示语：block 是策略要求，balanced 是判据不足。
+                        detail = ("策略要求拒绝提权自更新（policy=strict）"
+                                  if mode == "block" else
+                                  "无法确认替换脚本已加固（判据不足按 fail-closed 处理）")
+                        raise UpdateError(
+                            "检测到当前进程以管理员权限运行，%s，存在本地提权/脚本劫持"
+                            "风险，拒绝执行自更新。请把更新工作目录 %s 的 ACL 收窄到"
+                            "仅 Administrators（与 SYSTEM）后再试。"
+                            % (detail, self.work_dir)
+                        )
 
                 # 文稿台适配 2/3：只用 CREATE_NO_WINDOW + SW_HIDE，不与 DETACHED_PROCESS
                 # 混用（两者同用会让 robocopy / ping 弹出可见命令行窗口，迭代12 实测修复）。

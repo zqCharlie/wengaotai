@@ -123,11 +123,12 @@ class JobItem(object):
     """一条作业项。`dict` 兼容，界面可以当普通字典用。"""
 
     __slots__ = ("src", "dst", "status", "error", "code", "seconds",
-                 "src_fp", "dst_fp", "check", "note", "started", "ended")
+                 "src_fp", "dst_fp", "check", "note", "started", "ended",
+                 "kind")
 
     def __init__(self, src, dst="", status=PENDING, error="", code="",
                  seconds=0.0, src_fp=None, dst_fp=None, check=None, note="",
-                 started="", ended=""):
+                 started="", ended="", kind=""):
         self.src = src
         self.dst = dst
         self.status = status
@@ -140,10 +141,15 @@ class JobItem(object):
         self.note = note
         self.started = started
         self.ended = ended
+        # U05：文种（中文名，如「通知」）。空串 = 未识别 / 旧清单里没有这个字段。
+        # **打开任务中心时绝不回读 docx 重新判**——那是几秒的卡顿，必须在排版
+        # 当时就把解析出的文种写下来。旧清单缺字段读成空串，界面显示「文种未记录」，
+        # 不能冒充「其他」。
+        self.kind = kind or ""
 
     # dict 协议：老代码（含界面）按 it["src"] 取值，不必全改
     _FIELDS = ("src", "dst", "status", "error", "code", "seconds",
-               "src_fp", "dst_fp", "check", "note", "started", "ended")
+               "src_fp", "dst_fp", "check", "note", "started", "ended", "kind")
 
     def __getitem__(self, k):
         if k in self._FIELDS:
@@ -179,7 +185,8 @@ class JobItem(object):
                    code=d.get("code", ""), seconds=float(d.get("seconds") or 0),
                    src_fp=d.get("src_fp") or {}, dst_fp=d.get("dst_fp") or {},
                    check=d.get("check"), note=d.get("note", ""),
-                   started=d.get("started", ""), ended=d.get("ended", ""))
+                   started=d.get("started", ""), ended=d.get("ended", ""),
+                   kind=d.get("kind", "") or "")
 
     @property
     def name(self):
@@ -195,10 +202,16 @@ class JobSpec(object):
 
     def __init__(self, items, cfg=None, out_dir="", to_pdf=False, auto_check=False,
                  preset_key="gb9704", rule_hash="", app_version="",
-                 overrides=None, name="", want_sha=True):
+                 overrides=None, name="", want_sha=True, env_partial=False,
+                 export_dir=""):
         self.items = list(items or [])
         self.cfg = cfg or {}
         self.out_dir = out_dir
+        # 2026-12-26（迭代24）：节点3「导出」用户选定的导出目录。与 out_dir
+        # 分开存：out_dir 是排版落点（用户「指定目录」勾选时才有），决定了
+        # 重跑/续跑时成品写去哪；export_dir 只记「交稿时另存到了哪」，
+        # 不能反过来影响 JobRunner 的落点，否则重跑会往导出目录里再写一遍。
+        self.export_dir = export_dir or ""
         self.to_pdf = bool(to_pdf)
         self.auto_check = bool(auto_check)
         self.preset_key = preset_key
@@ -207,6 +220,11 @@ class JobSpec(object):
         self.overrides = overrides or {}
         self.name = name
         self.want_sha = bool(want_sha)
+        # U05：这份作业是从「缺字段的旧清单」读回来的（没有 auto_check /
+        # want_sha / overrides 三段）。只影响「复制本次配置」里的 partial 标记：
+        # 界面要提醒用户「旧记录缺少部分参数，已复制现有环境信息」，
+        # 不能拿默认值冒充当时的真实参数。新作业恒为 False。
+        self.env_partial = bool(env_partial)
 
 
 class Job(object):
@@ -238,7 +256,12 @@ class Job(object):
         `_排版.docx`，用户在设置里改了命名模板之后，清单里记的落点就指向一个
         永远不会出现的文件，续跑每次判「成品不在」，白排一遍。
         """
-        folder = self.spec.out_dir or os.path.dirname(os.path.abspath(src or ""))
+        # 2026-12-26（用户）：「排版后文件存放在 tmp 文件夹……现在全部存放在
+        # 源文件夹，容易产生多个垃圾文件」。spec.out_dir 表示「用户指定的成品
+        # 目录」，为空时落点必须是 `P.work_dir()`（<data>/temp/排版结果），
+        # 不能回退到源文件目录——否则 `_排版.docx`/`_排版(2).docx` 全堆在
+        # 源文件旁边（既有行为，manifest 实测 dst 就是桌面源目录）。
+        folder = self.spec.out_dir or P.work_dir()
         return os.path.join(folder, NAMING.out_name(src, self.spec.cfg))
 
     # ---- 汇总
@@ -294,7 +317,16 @@ class Job(object):
                 "preset_key": self.spec.preset_key,
                 "rule_hash": self.spec.rule_hash,
                 "out_dir": self.spec.out_dir,
+                # 迭代24：导出目录（节点3「导出」时用户选的位置）。旧清单没有
+                # 这个键，读回时按空串处理，不影响 U05 的 env_partial 判定。
+                "export_dir": self.spec.export_dir or "",
                 "to_pdf": self.spec.to_pdf,
+                # U05：本次批次的参数摘要（只服务「复制本次配置」的参数展示，
+                # 不做 O07 的规则/模板/完整配置快照——那个 8B 明确不做）。
+                # 为空时也写 `{}`，让读方不用猜「键在不在」。
+                "auto_check": bool(self.spec.auto_check),
+                "want_sha": bool(self.spec.want_sha),
+                "overrides": dict(self.spec.overrides or {}),
             },
             "summary": dict(c, total=self.total(), seconds=self.duration()),
             "items": [it.to_dict() for it in self.items],
@@ -305,12 +337,22 @@ class Job(object):
         d = d or {}
         env = d.get("environment") or {}
         items = [JobItem.from_dict(x) for x in (d.get("items") or [])]
+        # U05：旧清单的 environment 没有 auto_check/want_sha/overrides 三个键。
+        # 缺字段**不报错、不改状态**，按报告给默认值（auto_check=False、
+        # want_sha=True、overrides={}），并记下 env_partial ——「复制本次配置」
+        # 要靠它标 partial=True，免得拿默认值冒充当时的真实参数。
+        env_partial = not all(k in env for k in ("auto_check", "want_sha", "overrides"))
         spec = spec or JobSpec(
             items=[it.src for it in items],
             cfg={}, out_dir=env.get("out_dir", ""), to_pdf=env.get("to_pdf", False),
             preset_key=env.get("preset_key", "gb9704"),
             rule_hash=env.get("rule_hash", ""),
-            app_version=env.get("app_version", ""), name=d.get("name", ""))
+            app_version=env.get("app_version", ""), name=d.get("name", ""),
+            auto_check=bool(env.get("auto_check", False)),
+            want_sha=bool(env.get("want_sha", True)),
+            overrides=(env.get("overrides")
+                       if isinstance(env.get("overrides"), dict) else {}),
+            env_partial=env_partial, export_dir=env.get("export_dir", ""))
         job = cls(spec, job_id=d.get("id"), created=d.get("created"), items=items)
         job.updated = d.get("updated") or job.created
         job.finished = d.get("finished") or ""
@@ -544,7 +586,7 @@ class JobRunner(object):
 
     def __init__(self, job, process=None, check=None, on_event=None,
                  should_stop=None, log=None, fonts=None, want_sha=None,
-                 timeout=None):
+                 timeout=None, kind_of=None):
         self.job = job
         self._process = process
         self._check = check
@@ -552,6 +594,12 @@ class JobRunner(object):
         self.should_stop = should_stop or (lambda: False)
         self.log = log or (lambda msg: None)
         self.fonts = fonts
+        # U05：文种探测。`process` 的返回值只有 (dst, pdf)，文种不是它的一部分；
+        # 为了不在任务中心里回读 docx（那要几秒），这里在**排版当时**取一次：
+        # 给了 `kind_of(src) -> str` 就直接调它，没给就自己读一遍源稿的段落
+        # 走 `gw_kinds.detect`（只解析一次、结果落进 manifest，之后永远是读清单）。
+        # 任何异常都吞掉并记空串——文种是展示信息，绝不能因为它让排版失败。
+        self._kind_of = kind_of
         self.want_sha = job.spec.want_sha if want_sha is None else bool(want_sha)
         self.timeout = timeout                  # 单份文件的软超时（秒），None 不限
 
@@ -593,7 +641,7 @@ class JobRunner(object):
         process = self._load_engine()
         canceled_exc = self._cancel_exc()
         cfg = job.spec.cfg or {}
-        out_dir_default = job.spec.out_dir or ""
+        out_dir_default = job.spec.out_dir or P.work_dir()
 
         plan = {}
         if resume:
@@ -650,6 +698,9 @@ class JobRunner(object):
                 dst, pdf = got[0], got[1] if len(got) > 1 else None
                 it.dst = dst or it.dst
                 it.dst_fp = fingerprint(it.dst, self.want_sha) if it.dst else {}
+                # U05：文种在排版完成时写一次。**任务中心加载历史时不再解析 docx**
+                # —— 打开任务中心要秒开，不能每看一条就重读一遍稿子。
+                it.kind = self._detect_kind(it.src) or it.kind
                 it.status = DONE
                 it.seconds = round(time.time() - t0, 2)
                 it.ended = now()
@@ -703,8 +754,44 @@ class JobRunner(object):
         self._emit("finish", job=job, summary=summary, stopped=stopped)
         return summary
 
+    def _detect_kind(self, src):
+        """读源稿的段落、认一次文种，返回中文名；任何异常都返回空串。
+
+        为什么不用 `E.process_file` 顺手带回来：它的返回值是 `(dst, pdf)`
+        两个位置，供界面和 CLI 共用，加第三个位置会打破所有调用点；
+        而文种判定本身是纯文字分析（`gw_kinds.detect`，毫秒级），
+        独立探一次比改一个 800 行的引擎契约安全得多。
+        只读 `.docx` 这类原生格式；`.doc`/`.wps` 需要先转成 docx（要 Word），
+        认不出就留空串 —— 界面显示「未识别」，不猜。
+        """
+        if self._kind_of is not None:
+            try:
+                return str(self._kind_of(src) or "")
+            except Exception:
+                return ""
+        try:
+            from docx import Document
+            from wengao.doc import gw_kinds as KINDS
+        except Exception:
+            return ""
+        try:
+            doc = Document(src)
+            paras = list(doc.paragraphs)
+        except Exception:
+            return ""
+        if not paras:
+            return ""
+        try:
+            name = (KINDS.detect(paras) or {}).get("name") or ""
+            # `gw_kinds.detect` 认不出时给的是「未识别」这个占位名；
+            # 按 U05 口径「未识别或空值记为空串」，界面自己显示「未识别」。
+            return "" if name == "未识别" else str(name)
+        except Exception:
+            return ""
+
     def _run_one(self, process, it, cfg, out_dir_default, canceled_exc, pos, total):
-        out_dir = out_dir_default or os.path.dirname(os.path.abspath(it.src))
+        # 兜底同样是默认工作区（P.work_dir()），不落回源文件目录（见 _dst_for 注释）
+        out_dir = out_dir_default or P.work_dir()
         ov = (self.job.spec.overrides or {}).get(it.src)
         # O19：给每一次排版计时。这里是最合适的埋点——它是排版唯一的执行入口，
         # 界面直跑、任务中心重试、CLI 续跑都从这里过，一处接入三处都有数。
@@ -744,35 +831,107 @@ class JobRunner(object):
 
 # ---------------------------------------------------------------- 历史维护
 
-def cleanup_jobs(keep_days=0, keep_ids=None):
-    """清作业记录（**不删成品**）。`keep_ids` 里的永不删。
+def cleanup_jobs(keep_days=0, keep_ids=None, keep_count=0, dry_run=False):
+    """清作业记录（**不删成品**）。返回
+    `{"removed": [...], "would_remove": [...], "kept": [...], "errors": [...]}`。
 
-    返回 {"removed": [...], "errors": [...]}。只删 `jobs/<id>/` 目录与
-    旧布局的 `<id>.json`；`.文稿台-批次.jsonl` 不在此列（那是旧版遗留的单文件流）。
+    U05（Batch10 10G）扩了三件事，旧的两个参数语义**一个字没改**：
+
+    1. `keep_count`：按 created 倒序保留最新 N 条（同时间按 id 倒序），其余候选删除。
+       `keep_count=0` 且 `keep_days=0` 保持旧语义：除 `keep_ids` 外全部候选删除
+       —— 现有调用与测试（`test_o10_task.py`、`test_o09_o14.py`）走的就是这条路。
+    2. `dry_run=True`：只计算不删任何东西；候选放 `would_remove`，`removed` 为空。
+    3. `keep_count>0` 与 `keep_days>0` 同时传**抛 ValueError**：两个「保留」
+       条件叠在一起到底是「保留 N 条还是 N 天」谁也说不清，界面每次只给选一种。
+
+    **删除范围硬限制**：只删 `jobs_dir()` 下的作业记录目录或旧版 `<id>.json`。
+    绝不碰 `out_dir`、成品、源文件、导出报告、日志目录 —— 实现上对每个候选做
+    `os.path.realpath` 前缀校验，目录外的东西（含符号链接/目录联接指出去的）
+    一律不删并记进 errors。这不是防君子不防小人：清理是「不可撤销」的动作，
+    误删一份排好的稿子代价远大于多留一条无用记录。
     """
     keep_ids = set(keep_ids or ())
-    gone, errors = [], []
-    cutoff = time.time() - keep_days * 86400 if keep_days else None
+    gone, would, kept, errors = [], [], [], []
+    if keep_count and keep_days:
+        raise ValueError("keep_count 与 keep_days 不能同时指定")
+    keep_count = int(keep_count or 0)
+    keep_days = int(keep_days or 0)
     root = jobs_root()
     try:
         names = os.listdir(root)
     except OSError:
-        return {"removed": gone, "errors": errors}
+        return {"removed": gone, "would_remove": would, "kept": kept,
+                "errors": errors}
+    root_real = os.path.realpath(root)
+
+    # ---- 先扫一遍：哪些是「作业记录」，各自的 created / 目录 mtime
+    entries = []          # [(jid, path, is_dir, created, mtime)]
     for name in names:
+        if name.startswith("."):
+            continue
         p = os.path.join(root, name)
-        jid = name if os.path.isdir(p) else (name[:-5] if name.endswith(".json") else "")
-        if not jid or jid in keep_ids or name.startswith("."):
+        is_dir = os.path.isdir(p)
+        if is_dir:
+            jid = name
+        elif name.endswith(".json"):
+            jid = name[:-5]
+        else:
             continue
-        if not (os.path.isdir(p) or name.endswith(".json")):
-            continue
-        if cutoff is not None:
-            try:
-                if os.path.getmtime(p) > cutoff:
-                    continue
-            except OSError:
-                pass
+        created = ""
         try:
-            if os.path.isdir(p):
+            m = find_manifest(jid)
+            if m:
+                with open(m, encoding="utf-8") as f:
+                    created = str((json.load(f) or {}).get("created") or "")
+        except Exception:
+            created = ""
+        try:
+            mtime = os.path.getmtime(p)
+        except OSError:
+            mtime = 0.0
+        entries.append((jid, p, is_dir, created, mtime))
+
+    # ---- 定「保留谁」
+    sorted_by_new = sorted(entries, key=lambda e: (e[3] or "", e[0]), reverse=True)
+    cutoff = time.time() - keep_days * 86400 if keep_days else None
+    keep_set = set(keep_ids)
+    if keep_count > 0:
+        for e in sorted_by_new[:keep_count]:
+            keep_set.add(e[0])
+    if cutoff is not None:
+        for jid, _p, _d, created, mtime in entries:
+            # 「最近 N 天」用 manifest 的 created；旧记录没有 created 时退回目录 mtime
+            try:
+                t = (time.mktime(time.strptime(created, "%Y-%m-%dT%H:%M:%S"))
+                     if created else mtime)
+            except Exception:
+                t = mtime
+            if t >= cutoff:
+                keep_set.add(jid)
+
+    # ---- 逐个判定
+    for jid, p, is_dir, _created, _mtime in entries:
+        if jid in keep_set:
+            kept.append(jid)
+            continue
+        is_link = os.path.islink(p)
+        if not is_link:
+            # 路径安全：候选必须真的在 jobs_dir 之下（realpath 前缀校验）。
+            # 符号链接单独走「只删链接本身」那条路（见下），因为它 realpath
+            # 必然落到目录外，不能拿前缀校验去判它「越界」——那会变成
+            # 既删不掉又永远留在历史里的幽灵记录。
+            real = os.path.realpath(p)
+            if real != root_real and not real.startswith(root_real + os.sep):
+                errors.append("%s: 路径越出作业目录，拒绝删除" % jid)
+                continue
+        if dry_run:
+            would.append(jid)
+            continue
+        try:
+            if is_link:
+                # 符号链接只删链接本身（unlink 不follow），绝不跟进去删目标
+                os.unlink(p)
+            elif os.path.isdir(p):
                 import shutil as _sh
                 _sh.rmtree(p)
             else:
@@ -780,31 +939,47 @@ def cleanup_jobs(keep_days=0, keep_ids=None):
             gone.append(jid)
         except OSError as exc:
             errors.append("%s: %s" % (jid, exc))
-    return {"removed": gone, "errors": errors}
+    return {"removed": gone, "would_remove": would, "kept": kept,
+            "errors": errors}
 
 
 def export_report(job, fmt="json", path=None):
-    """作业报告：json / csv / md。与 `check_report_v1` 风格保持一致（字段显式）。"""
+    """作业报告：json / csv / md。与 `check_report_v1` 风格保持一致（字段显式）。
+
+    U05：补充 `kind`、`success_rate`、`duration_text`、`out_dir` 四项，
+    **字段名与界面同源**（`gw_task.job_stats` 的口径，界面与报告不许各算一套）。
+    这一层不能 import `gw_task`（会反向依赖同层 app 模块），所以统计口径
+    的实现放在本模块底部的 `stats()` 里，`gw_task.job_stats` 直接转调它。
+    """
     fmt = (fmt or "json").lower()
+    st = job_stats(job)
     rows = []
     for it in job.items:
         rows.append({
             "src": it.src, "name": it.name, "dst": it.dst,
             "status": it.status, "status_cn": it.status_cn,
             "seconds": it.seconds, "code": it.code, "error": it.error,
+            "kind": it.kind or "",
             "verdict": (it.check or {}).get("verdict", "") if it.check else "",
         })
     if fmt == "json":
         payload = {"schema": SCHEMA, "id": job.id, "created": job.created,
                    "finished": job.finished, "environment": job.to_dict()["environment"],
-                   "summary": job.to_dict()["summary"], "items": rows}
+                   "summary": job.to_dict()["summary"],
+                   "stats": {"kind_text": st["kind_text"],
+                             "success_rate": st["success_rate"],
+                             "duration_text": st["duration_text"],
+                             "out_dir": st["out_dir"]},
+                   "items": rows}
         text = json.dumps(payload, ensure_ascii=False, indent=1)
     elif fmt == "csv":
-        head = ["文件名", "状态", "耗时(秒)", "错误码", "错误说明", "校验结论", "源文件", "成品"]
+        head = ["文件名", "状态", "耗时(秒)", "错误码", "错误说明", "校验结论",
+                "文种", "源文件", "成品"]
         lines = [",".join(head)]
         for r in rows:
             cells = [r["name"], r["status_cn"], "%g" % (r["seconds"] or 0),
-                     r["code"], (r["error"] or ""), r["verdict"], r["src"], r["dst"]]
+                     r["code"], (r["error"] or ""), r["verdict"], r["kind"],
+                     r["src"], r["dst"]]
             lines.append(",".join('"%s"' % str(c).replace('"', '""') for c in cells))
         text = "\n".join(lines) + "\n"
     else:
@@ -812,12 +987,16 @@ def export_report(job, fmt="json", path=None):
                  "- 创建：%s" % job.created,
                  "- 结束：%s" % (job.finished or "（未收尾）"),
                  "- 汇总：%s" % job.summary_line(),
+                 "- 成功率：%s  耗时：%s  文种：%s" % (
+                     st["success_text"], st["duration_text"], st["kind_text"]),
+                 "- 输出：%s" % st["out_dir"],
                  "- 标准：%s  规则指纹：%s" % (job.spec.preset_key or "-",
                                         job.spec.rule_hash or "-"), "",
-                 "| 文件 | 状态 | 耗时 | 错误 | 校验 |", "|---|---|---|---|---|"]
+                 "| 文件 | 状态 | 耗时 | 文种 | 错误 | 校验 |", "|---|---|---|---|---|---|"]
         for r in rows:
-            lines.append("| %s | %s | %ss | %s | %s |" % (
+            lines.append("| %s | %s | %ss | %s | %s | %s |" % (
                 r["name"], r["status_cn"], "%g" % (r["seconds"] or 0),
+                r["kind"] or "-",
                 (r["error"] or "").replace("|", "\\|"),
                 r["verdict"] or "-"))
         text = "\n".join(lines) + "\n"
@@ -825,3 +1004,118 @@ def export_report(job, fmt="json", path=None):
         return text
     ATOMIC.write_text(path, text)
     return path
+
+
+# ---------------------------------------------------------------- 统一统计口径（U05）
+
+def _fmt_duration(sec):
+    """耗时人话：`<60` → `12 秒`；`<3600` → `1 分 23 秒`；`≥3600` → `1 小时 5 分`。"""
+    sec = max(0, int(sec or 0))
+    if sec < 60:
+        return "%d 秒" % sec
+    if sec < 3600:
+        return "%d 分 %d 秒" % (sec // 60, sec % 60)
+    return "%d 小时 %d 分" % (sec // 3600, (sec % 3600) // 60)
+
+
+def _kind_text(kinds):
+    """文种聚合文案。`kinds` 是 {文种名: 数量}（空串键=未识别）。
+
+    - 全同一文种 → `通知`；全部未识别 → `文种未记录`（旧清单缺 kind，不回填「其他」）
+    - 多文种 → `混合（通知 3、请示 1）`
+    """
+    if not kinds:
+        return "未识别"
+    named = {k: v for k, v in kinds.items() if k}
+    if not named:
+        return "文种未记录"
+    if len(named) == 1:
+        return next(iter(named))
+    # 按数量倒序，同数量按名排序（稳定输出，测试/导出可比对）
+    parts = sorted(named.items(), key=lambda kv: (-kv[1], kv[0]))
+    return "混合（%s）" % "、".join("%s %d" % (k, v) for k, v in parts)
+
+
+DEFAULT_OUT_TEXT = "默认工作区（temp/排版结果）"
+
+
+def _out_dir_of(job):
+    """输出目录：env.export_dir → env.out_dir → 各 item dst 的公共父目录 → 占位文案。
+
+    占位文案不是真实路径（`os.path.isdir` 恒为 False），`out_exists` 据此为 False，
+    界面才不会把「默认工作区」当成一个存在的目录去打开。
+
+    2026-12-26（迭代24，用户）：「任务中心记录的输出目录也应该是导出目录，
+    而不是 tmp 文件夹目录，这个文件夹完成之后会被清理」。所以已经导出过的
+    批次优先显示用户节点3选定的导出目录；没导出过的旧批次仍按原规则回退。
+    """
+    d = getattr(job.spec, "export_dir", "") or ""
+    if d:
+        return d
+    d = job.spec.out_dir or ""
+    if d:
+        return d
+    parents = []
+    for it in job.items:
+        if it.dst:
+            parents.append(os.path.dirname(os.path.abspath(it.dst)))
+    if parents:
+        try:
+            common = os.path.commonpath(parents)
+            return common
+        except Exception:
+            return parents[0]
+    return DEFAULT_OUT_TEXT
+
+
+def job_stats(job):
+    """U05 的口径：界面与导出报告共用这一份统计。
+
+    返回字段（报告 U05.2② 原样）：
+      total / counts / finished / success_rate / success_text / duration_seconds /
+      duration_text / kind_text / kinds / out_dir / out_exists / done / effective
+
+    `success_rate` 的分母是「有效数」= 总数 − 已跳过（已跳过不算失败）；
+    `已取消/失败/源文件不在/待排/处理中` 都计入分母。分母为 0 → None（界面显示 `—`）。
+    """
+    c = job.counts()
+    total = job.total()
+    skipped = c.get(SKIPPED, 0)
+    done = c.get(DONE, 0)
+    effective = max(0, total - skipped)
+    finished = (not c.get(PENDING, 0)) and (not c.get(RUNNING, 0))
+    rate = None
+    if finished and effective > 0:
+        # 四舍五入取整（报告：10/11 → 91%）
+        rate = int(round(done * 100.0 / effective))
+    if not finished:
+        rate = None
+    if finished:
+        success_text = ("%d%%" % rate) if rate is not None else "—"
+    else:
+        success_text = "进行中 %d/%d" % (done, total)
+    secs = int(job.duration() or 0)
+    dtext = _fmt_duration(secs)
+    if not finished:
+        dtext = "已用 " + dtext
+    kinds = {}
+    for it in job.items:
+        k = (getattr(it, "kind", "") or "").strip()
+        kinds[k] = kinds.get(k, 0) + 1
+    out_dir = _out_dir_of(job)
+    out_exists = bool(out_dir) and os.path.isdir(out_dir)
+    return {
+        "total": total,
+        "counts": dict(c),
+        "finished": bool(finished),
+        "success_rate": rate,
+        "success_text": success_text,
+        "duration_seconds": secs,
+        "duration_text": dtext,
+        "kind_text": _kind_text(kinds),
+        "kinds": kinds,
+        "out_dir": out_dir,
+        "out_exists": out_exists,
+        "done": done,
+        "effective": effective,
+    }
